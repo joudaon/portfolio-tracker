@@ -110,10 +110,14 @@ Sal de la consola con `\q`. Las contraseñas de los usuarios se guardan como has
 - Registro de compras y ventas, con clasificación de cada ticker como acción, ETF, fondo o alternativo, precio medio ponderado de compra, posiciones abiertas y validación de unidades disponibles al vender.
 - Los dividendos solo se pueden registrar para un ticker con una posición abierta en la cartera elegida.
 - La página de dividendos incluye una línea temporal agrupada por fecha, un calendario mensual navegable con los importes y detalles de cada cobro, y filtros compartidos por ticker y cartera.
-- Resumen consolidado, composición por ticker, tipo de activo o estrategia, evolución histórica estimada de una cartera e historial filtrable de movimientos y dividendos.
+- Al seleccionar una cartera en el lateral, el resumen, los movimientos y los dividendos quedan limitados a ella; el encabezado permite volver a la vista conjunta.
+- Resumen con gráficos simultáneos por tipo de activo y ticker; en la vista global también muestra la distribución por tipo de cartera. Al seleccionar una cartera, los gráficos se limitan a ella. Incluye evolución histórica estimada e historial filtrable de movimientos y dividendos.
+- Indicador de carga durante la comprobación de sesión y mientras se consultan los datos del resumen, movimientos, dividendos e histórico de la cartera seleccionada.
+- La vista de posiciones muestra precio medio, precio/valor actual y revalorización por posición, además del desglose de cada compra y las unidades que siguen abiertas tras las ventas.
+- Los donuts permiten alternar entre importes y porcentajes; el tema oscuro puede activarse desde la página y se recuerda en el navegador.
 - Línea temporal de movimientos con intervalos predefinidos o personalizados y detalle emergente al pasar el cursor.
 - Detalle de cartera con el coste de las posiciones abiertas, su precio y valor de mercado actuales, y la rentabilidad no realizada estimada.
-- Vista de posiciones por cartera, con el historial desplegable de compras para cada activo abierto.
+- Vista de posiciones por cartera, con coste medio, precio/valor actual y revalorización para cada posición; el historial desplegable desglosa estos datos por compra y muestra las unidades abiertas atribuidas a cada compra.
 - Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos y la última cotización válida y los precios históricos diarios se conservan en PostgreSQL para usarlos si Yahoo Finance no responde. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
 
 Introduce precios de compra y dividendos en EUR. Los precios dependen de la disponibilidad de Yahoo Finance, pueden tener retraso o no estar disponibles para ciertos símbolos, y las consultas pueden limitarse temporalmente. El valor de cartera suma las posiciones abiertas a precio de mercado; no incluye efectivo ni impuestos. La serie histórica es una estimación con precios de cierre ajustados y operaciones registradas, no un extracto contable.

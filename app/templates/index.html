@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111827">
   <title>Nummus — tu patrimonio, en perspectiva</title>
+  <script>if (localStorage.getItem("nummus-theme") === "dark") document.documentElement.classList.add("dark-theme");</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -13,11 +14,17 @@
 </head>
 <body>
   <div id="toast" class="toast" role="status"></div>
+  <div id="app-loading" class="app-loading" role="status" aria-live="polite">
+    <div class="app-loading-content">
+      <button class="button button-dark loading-button" type="button" disabled><span class="loading-spinner" aria-hidden="true"></span><span id="loading-message">Comprobando tu sesión…</span></button>
+      <small>Espera mientras preparamos tus datos.</small>
+    </div>
+  </div>
   <main id="landing" class="landing">
     <nav class="landing-nav">
       <a class="brand" href="#"><span class="brand-mark">n.</span> nummus</a>
       <div class="nav-links"><a href="#como-funciona">Cómo funciona</a><a href="#privacidad">Privacidad</a></div>
-      <div class="nav-actions"><button class="button button-quiet" data-auth="login">Iniciar sesión</button><button class="button button-dark" data-auth="signup">Crear cuenta <span>↗</span></button></div>
+      <div class="nav-actions"><button class="button button-quiet" data-auth="login">Iniciar sesión</button><button class="button button-quiet theme-toggle" type="button" data-theme-toggle aria-label="Activar tema oscuro" title="Cambiar a tema oscuro">☾</button><button class="button button-dark" data-auth="signup">Crear cuenta <span>↗</span></button></div>
     </nav>
     <section class="hero">
       <div class="hero-copy">
@@ -64,20 +71,27 @@
       <div class="sidebar-bottom"><div class="sidebar-security"><span>⌑</span><div><b>Espacio privado</b><small>Tus datos, solo tuyos</small></div></div><button id="logout" class="logout-button">↪ &nbsp; Cerrar sesión</button></div>
     </aside>
     <div class="main-area">
-      <header class="topbar"><div class="breadcrumb">Mi espacio <span>/</span> <b id="page-title">Resumen</b></div><div class="user-menu"><span class="live-dot"></span><span id="user-email"></span><div class="user-avatar">N</div></div></header>
+      <header class="topbar"><div class="breadcrumb">Mi espacio <span>/</span> <b id="page-title">Resumen</b><span id="portfolio-scope-badge" class="portfolio-scope-badge hidden"><span id="portfolio-scope-name"></span><button id="clear-portfolio-scope" type="button">Ver todas</button></span></div><div class="user-menu"><span class="live-dot"></span><span id="user-email"></span><button class="theme-toggle" type="button" data-theme-toggle aria-label="Activar tema oscuro" title="Cambiar a tema oscuro">☾</button><div class="user-avatar">N</div></div></header>
       <main class="workspace">
         <section id="page-overview" class="page-section">
-          <div class="page-heading"><div><span class="eyebrow">VISTA GENERAL</span><h1>Tu patrimonio <span>en perspectiva.</span></h1><p>Una visión clara de cómo evoluciona cada una de tus inversiones.</p></div><button class="button button-dark" id="new-transaction">＋ Añadir movimiento</button></div>
+          <div class="page-heading"><div><span id="overview-eyebrow" class="eyebrow">VISTA GENERAL</span><h1 id="overview-title">Tu patrimonio <span>en perspectiva.</span></h1><p id="overview-description">Una visión clara de cómo evoluciona cada una de tus inversiones.</p></div><button class="button button-dark" id="new-transaction">＋ Añadir movimiento</button></div>
           <div id="quote-warning" class="inline-warning hidden"></div>
           <div class="metric-grid">
-            <article class="metric-card primary-metric"><div class="metric-top"><span>VALOR TOTAL DE CARTERA</span><span class="metric-symbol">↗</span></div><strong id="total-value">€ 0</strong><small>Valor de mercado de tus activos</small></article>
-            <article class="metric-card"><div class="metric-top"><span>CARTERAS ACTIVAS</span><span class="metric-symbol soft">◫</span></div><strong id="portfolio-count">0</strong><small>Objetivos de inversión</small></article>
-            <article class="metric-card"><div class="metric-top"><span>ACTIVOS EN CARTERA</span><span class="metric-symbol soft">◈</span></div><strong id="asset-count">0</strong><small>Posiciones abiertas</small></article>
-            <article class="metric-card"><div class="metric-top"><span>ESTRATEGIAS</span><span class="metric-symbol soft">⌘</span></div><strong id="strategy-count">0</strong><small>Formas de invertir</small></article>
+            <article class="metric-card primary-metric"><div class="metric-top"><span id="total-value-label">VALOR TOTAL DE CARTERA</span><span class="metric-symbol">↗</span></div><strong id="total-value">€ 0</strong><small id="total-value-caption">Valor de mercado de tus activos</small></article>
+            <article class="metric-card"><div class="metric-top"><span id="portfolio-count-label">CARTERAS ACTIVAS</span><span class="metric-symbol soft">◫</span></div><strong id="portfolio-count">0</strong><small id="portfolio-count-caption">Objetivos de inversión</small></article>
+            <article class="metric-card"><div class="metric-top"><span id="asset-count-label">ACTIVOS EN CARTERA</span><span class="metric-symbol soft">◈</span></div><strong id="asset-count">0</strong><small id="asset-count-caption">Posiciones abiertas</small></article>
+            <article class="metric-card"><div class="metric-top"><span id="strategy-count-label">ESTRATEGIAS</span><span class="metric-symbol soft">⌘</span></div><strong id="strategy-count">0</strong><small id="strategy-count-caption">Formas de invertir</small></article>
           </div>
           <div class="dashboard-grid">
-            <article class="panel performance-panel"><div class="panel-heading"><div><h2>Composición de cartera</h2><p>Distribución por activo y estrategia</p></div><select id="composition-type" class="select-compact"><option value="assets">Por ticker</option><option value="asset_types">Por tipo de activo</option><option value="strategies">Por estrategia</option></select></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="composition-chart"></canvas><div class="donut-center"><b id="donut-total">€ 0</b><small>valor total</small></div></div><div id="composition-legend" class="chart-legend"></div></div></article>
-            <article class="panel portfolios-panel"><div class="panel-heading"><div><h2>Tus carteras</h2><p>El detalle de cada objetivo</p></div><button id="add-portfolio" class="small-link">＋ Nueva cartera</button></div><div id="portfolio-list" class="portfolio-list"></div><div id="empty-portfolios" class="empty-state hidden"><span>◫</span><b>Empieza creando tu primera cartera</b><button class="button button-accent" id="empty-create-portfolio">Crear cartera</button></div></article>
+            <div class="composition-section">
+              <div class="composition-toolbar"><span>Distribución de cartera</span><button id="composition-mode-toggle" class="small-link" type="button" aria-pressed="false">Ver porcentajes</button></div>
+              <div class="composition-grid">
+                <article class="panel performance-panel"><div class="panel-heading"><div><h2>Por tipo de activo</h2><p>Distribución del valor por categoría</p></div></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="asset-type-chart" aria-label="Composición por tipo de activo"></canvas><div class="donut-center"><b id="asset-type-total">€ 0</b><small>valor total</small></div></div><div id="asset-type-legend" class="chart-legend"></div></div></article>
+                <article class="panel performance-panel"><div class="panel-heading"><div><h2>Por ticker</h2><p>Distribución del valor por activo</p></div></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="ticker-composition-chart" aria-label="Composición por ticker"></canvas><div class="donut-center"><b id="ticker-composition-total">€ 0</b><small>valor total</small></div></div><div id="ticker-composition-legend" class="chart-legend"></div></div></article>
+                <article id="portfolio-type-composition-panel" class="panel performance-panel"><div class="panel-heading"><div><h2>Por tipo de cartera</h2><p>Distribución del valor por estrategia</p></div></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="portfolio-type-chart" aria-label="Composición por tipo de cartera"></canvas><div class="donut-center"><b id="portfolio-type-total">€ 0</b><small>valor total</small></div></div><div id="portfolio-type-legend" class="chart-legend"></div></div></article>
+              </div>
+            </div>
+            <article id="portfolio-directory" class="panel portfolios-panel"><div class="panel-heading"><div><h2>Tus carteras</h2><p>El detalle de cada objetivo</p></div><button id="add-portfolio" class="small-link">＋ Nueva cartera</button></div><div id="portfolio-list" class="portfolio-list"></div><div id="empty-portfolios" class="empty-state hidden"><span>◫</span><b>Empieza creando tu primera cartera</b><button class="button button-accent" id="empty-create-portfolio">Crear cartera</button></div></article>
           </div>
           <article id="selected-portfolio" class="panel portfolio-detail hidden">
             <div class="panel-heading"><div><span class="eyebrow">DETALLE DE CARTERA</span><h2 id="selected-title">Cartera</h2><p id="selected-strategy"></p></div><button id="delete-portfolio" class="button button-danger" type="button">Eliminar cartera</button></div>

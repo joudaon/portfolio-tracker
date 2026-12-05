@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#111827">
   <title>Nummus — tu patrimonio, en perspectiva</title>
   <script>if (localStorage.getItem("nummus-theme") === "dark") document.documentElement.classList.add("dark-theme");</script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -36,6 +37,7 @@
     <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
     <symbol id="icon-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="icon-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"/></symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M3 6h18m-2 0-.9 14H5.9L5 6m4 0V4h6v2m-5 4v6m4-6v6"/></symbol>
   </svg>
   <div id="toast" class="toast" role="status"></div>
@@ -108,10 +110,13 @@
             <article class="metric-card"><div class="metric-top"><span id="strategy-count-label">ESTRATEGIAS</span><span class="metric-symbol soft"><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-layers"></use></svg></span></div><strong id="strategy-count">0</strong><small id="strategy-count-caption">Formas de invertir</small></article>
           </div>
           <article id="global-history-panel" class="panel global-history-panel">
-            <div class="panel-heading"><div><h2>Evolución del patrimonio total</h2><p>Valor estimado de todas tus carteras a lo largo del tiempo</p></div><select id="global-history-days" class="select-compact" aria-label="Periodo de evolución del patrimonio"><option value="90">3 meses</option><option value="180">6 meses</option><option value="365">1 año</option></select></div>
+            <div class="panel-heading"><div><h2>Evolución del patrimonio total</h2><p id="global-history-description">Valor estimado de todas tus carteras a lo largo del tiempo</p></div><div class="history-controls"><label>PERIODO<select id="global-history-range" class="select-compact" aria-label="Periodo de evolución del patrimonio"><option value="month">1 mes</option><option value="3months">3 meses</option><option value="6months">6 meses</option><option value="year">1 año</option><option value="ytd">YTD (año en curso)</option><option value="all">Desde el inicio</option><option value="custom">Personalizado</option></select></label><label>DESGLOSE<select id="global-history-group" class="select-compact" aria-label="Desglosar evolución por"><option value="total">Total</option><option value="asset_type">Tipo de activo</option><option value="ticker">Ticker</option><option value="portfolio">Cartera</option></select></label></div></div>
+            <div id="global-history-custom-range" class="timeline-custom-range hidden"><label>Desde <input id="global-history-from" type="date"></label><label>Hasta <input id="global-history-to" type="date"></label></div>
+            <p id="global-history-range-error" class="timeline-range-error hidden" role="alert"></p>
             <p id="global-history-warning" class="history-warning hidden"></p>
             <div id="global-history-empty" class="history-empty hidden"></div>
             <div class="history-chart"><canvas id="global-history-chart" aria-label="Evolución del valor total de todas las carteras"></canvas></div>
+            <div id="global-history-series-controls" class="history-series-legend hidden" aria-label="Series del gráfico"></div>
           </article>
           <div class="dashboard-grid">
             <div class="composition-section">
@@ -139,12 +144,12 @@
           </article>
         </section>
         <section id="page-transactions" class="page-section hidden">
-          <div class="page-heading"><div><span class="eyebrow">ACTIVIDAD</span><h1>Movimientos <span>de inversión.</span></h1><p>Compras y ventas, siempre al día.</p></div><button class="button button-dark" id="new-transaction-page"><svg class="ui-icon leading-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg>Añadir movimiento</button></div>
-          <article class="panel table-toolbar transaction-filter-toolbar"><div><h2>Explorar movimientos</h2><p>Filtra el calendario, la línea temporal y el historial</p></div><div class="filters"><input id="filter-ticker" class="input-compact" placeholder="Filtrar ticker" aria-label="Filtrar movimientos por ticker"><select id="filter-portfolio" class="select-compact" aria-label="Filtrar movimientos por cartera"><option value="">Todas las carteras</option></select><select id="filter-side" class="select-compact" aria-label="Filtrar movimientos por operación"><option value="">Compra y venta</option><option value="BUY">Compras</option><option value="SELL">Ventas</option></select></div></article>
+          <div class="page-heading"><div><span class="eyebrow">ACTIVIDAD</span><h1 id="transactions-title">Movimientos <span>de inversión.</span></h1><p id="transactions-description">Compras, ventas y dividendos, siempre al día.</p></div><div class="movement-heading-actions"><button class="button button-dark" id="new-transaction-page"><svg class="ui-icon leading-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg>Añadir compra/venta</button><button class="button button-accent" id="new-dividend-page"><svg class="ui-icon leading-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg>Añadir dividendo</button></div></div>
+          <article class="panel table-toolbar transaction-filter-toolbar"><div><h2>Explorar movimientos</h2><p>Filtra el calendario, la línea temporal y el historial</p></div><div class="filters"><input id="filter-ticker" class="input-compact" placeholder="Filtrar ticker" aria-label="Filtrar movimientos por ticker"><select id="filter-portfolio" class="select-compact" aria-label="Filtrar movimientos por cartera"><option value="">Todas las carteras</option></select><select id="filter-side" class="select-compact" aria-label="Filtrar movimientos por tipo"><option value="">Todos los movimientos</option><option value="BUY">Compras</option><option value="SELL">Ventas</option><option value="DIVIDEND">Dividendos</option></select></div></article>
           <section class="transaction-history-grid" aria-label="Cronología y calendario de movimientos">
             <article class="panel activity-timeline-panel">
               <div class="panel-heading">
-                <div><h2>Línea temporal</h2><p>El intervalo filtra esta línea; la tabla inferior conserva todo el historial. Pasa el cursor por un punto para ver el detalle.</p></div>
+                <div><h2>Línea temporal</h2><p>Incluye compras, ventas y dividendos. El intervalo filtra esta línea; la tabla conserva todo el historial.</p></div>
                 <label class="timeline-range-control"><span>INTERVALO</span><select id="timeline-range" class="select-compact"><option value="1" selected>Último mes</option><option value="3">Últimos 3 meses</option><option value="6">Últimos 6 meses</option><option value="12">Último año</option><option value="all">Todo el historial</option><option value="custom">Personalizado</option></select></label>
               </div>
               <div id="timeline-custom-range" class="timeline-custom-range hidden">
@@ -165,7 +170,7 @@
               <div id="transaction-day-details" class="dividend-day-details hidden" aria-live="polite"></div>
             </article>
           </section>
-          <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p id="transaction-count">Todos tus movimientos</p></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>BANCO</th><th>TIPO</th><th>UNIDADES</th><th>PRECIO</th><th>TOTAL</th><th>FECHA</th></tr></thead><tbody id="transactions-body"></tbody></table></div><div id="transactions-empty" class="empty-state hidden">Aún no tienes movimientos registrados.</div></article>
+          <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p id="transaction-count">Todos tus movimientos</p></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>BANCO</th><th>TIPO</th><th>UNIDADES</th><th>PRECIO / IMPORTE</th><th>TOTAL</th><th>FECHA</th></tr></thead><tbody id="transactions-body"></tbody></table></div><div id="transactions-empty" class="empty-state hidden">Aún no tienes movimientos registrados.</div></article>
         </section>
         <section id="page-dividends" class="page-section hidden">
           <div class="page-heading"><div><span class="eyebrow">INGRESOS PASIVOS</span><h1>Dividendos <span>que suman.</span></h1><p>Registra tus ingresos y descubre cómo crecen con el tiempo.</p></div><button class="button button-dark" id="new-dividend"><svg class="ui-icon leading-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg>Añadir dividendo</button></div>
@@ -182,7 +187,7 @@
           <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de dividendos</h2><p>Todos tus ingresos por distribución</p></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>IMPORTE</th><th>FECHA DE COBRO</th><th>NOTAS</th></tr></thead><tbody id="dividends-body"></tbody></table></div><div id="dividends-empty" class="empty-state hidden">Todavía no has añadido dividendos.</div></article>
         </section>
         <section id="page-positions" class="page-section hidden">
-          <div class="page-heading"><div><span class="eyebrow">CARTERA</span><h1>Posiciones <span id="positions-portfolio-title"></span></h1><p id="positions-strategy"></p></div><div class="positions-heading-actions"><label class="position-sort-control">Ordenar por<select id="position-sort" class="select-compact" aria-label="Ordenar posiciones"><option value="name">Nombre (A–Z)</option><option value="market-value">Valor actual (mayor a menor)</option><option value="gain">Revalorización (€) (mayor a menor)</option><option value="gain-percent">Revalorización (%) (mayor a menor)</option></select></label><button id="positions-back" class="small-link" type="button"><svg class="ui-icon leading-icon" width="14" height="14" viewBox="0 0 24 24"><use href="#icon-arrow-left"></use></svg>Volver al resumen</button></div></div>
+          <div class="page-heading"><div><span class="eyebrow">CARTERA</span><h1>Posiciones <span id="positions-portfolio-title"></span></h1><p id="positions-strategy"></p></div><div class="positions-heading-actions"><button id="new-transaction-positions" class="button button-dark" type="button"><svg class="ui-icon leading-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg>Añadir movimiento</button><label class="position-sort-control">Ordenar por<select id="position-sort" class="select-compact" aria-label="Ordenar posiciones"><option value="name">Nombre (A–Z)</option><option value="market-value">Valor actual (mayor a menor)</option><option value="gain">Revalorización (€) (mayor a menor)</option><option value="gain-percent">Revalorización (%) (mayor a menor)</option></select></label><button id="positions-back" class="small-link" type="button"><svg class="ui-icon leading-icon" width="14" height="14" viewBox="0 0 24 24"><use href="#icon-arrow-left"></use></svg>Volver al resumen</button></div></div>
           <p id="positions-count" class="positions-count"></p>
           <div id="positions-list" class="position-history-list"></div>
           <div id="positions-empty" class="panel empty-state hidden">Esta cartera no tiene posiciones abiertas.</div>

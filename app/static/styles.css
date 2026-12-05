@@ -116,7 +116,7 @@ footer { display: flex; align-items: center; justify-content: space-between; max
 @media (max-width: 950px) { .dividend-chart-grid { grid-template-columns: 1fr; } }
 @media (max-width: 680px) { .dividend-chart-panel { padding: 15px; }.dividend-chart-area { height: 225px; } }
 .dividend-filter-toolbar, .transaction-filter-toolbar { margin-bottom: 13px; }
-.dividend-history-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 13px; margin-bottom: 14px; }
+.dividend-history-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin-bottom: 14px; }
 .dividend-timeline-panel, .dividend-calendar-panel { min-width: 0; padding: 19px; }
 .dividend-timeline-panel .timeline-scroll { margin-top: 10px; }
 .dividend-timeline-empty { display: grid; min-height: 100px; place-items: center; color: #879188; text-align: center; font-size: 11px; }
@@ -169,20 +169,28 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .position-market-value { color: #354139; }
 @media (max-width: 680px) { .portfolio-summary-grid { grid-template-columns: 1fr; }.portfolio-summary-card { padding: 13px; }.position-table-head, .position-row { gap: 8px; } }
 @media (min-width: 681px) and (max-width: 950px) { .portfolio-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.activity-timeline-panel { margin-bottom: 14px; padding: 19px; }
-.timeline-scroll { overflow-x: auto; padding: 22px 4px 10px; }
-.timeline-track { position: relative; display: flex; width: max-content; min-width: 100%; justify-content: space-between; isolation: isolate; }
-.timeline-track::before { position: absolute; z-index: -1; top: 6px; right: 72px; left: 72px; height: 2px; background: #e8eee3; content: ""; }
+.activity-timeline-panel { margin-bottom: 0; padding: 19px; }
+.timeline-scroll { padding: 0; }
+.timeline-carousel { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.timeline-carousel.has-pages { grid-template-columns: 30px minmax(0, 1fr) 30px; gap: 7px; }
+.timeline-viewport { min-width: 0; overflow-x: auto; padding: 22px 4px 10px; scrollbar-color: #c9d4c3 transparent; scrollbar-width: thin; }
+.timeline-track { position: relative; display: grid; width: 100%; min-width: max(100%, 800px); grid-template-columns: repeat(var(--timeline-columns), minmax(0, 1fr)); isolation: isolate; }
+.timeline-track::before { position: absolute; z-index: -1; top: 6px; right: clamp(20px, 5%, 72px); left: clamp(20px, 5%, 72px); height: 2px; background: #e8eee3; content: ""; }
 .timeline-track.single::before { display: none; }
-.timeline-event { display: grid; flex: 0 0 144px; justify-items: center; align-content: start; gap: 7px; min-height: 61px; padding: 0 7px; border: 0; background: transparent; color: #647068; cursor: pointer; }
+.timeline-event { display: grid; min-width: 0; justify-items: center; align-content: start; gap: 7px; min-height: 61px; padding: 0 7px; border: 0; background: transparent; color: #647068; cursor: pointer; }
 .timeline-event:focus-visible { border-radius: 8px; outline: 2px solid #95bd68; outline-offset: 3px; }
+.timeline-page-button { display: grid; width: 30px; height: 30px; place-items: center; margin-top: 13px; padding: 0; border: 1px solid #e8ece7; border-radius: 8px; background: #fff; color: #68756a; cursor: pointer; transition: border-color .16s ease, background .16s ease, color .16s ease; }
+.timeline-page-button:hover:not(:disabled) { border-color: #b7cf9c; background: #f4f8ef; color: #476b38; }
+.timeline-page-button:disabled { opacity: .38; cursor: default; }
+.timeline-page-caption { margin-top: 1px; color: #929b94; text-align: center; font-size: 9px; }
 .timeline-point { width: 14px; height: 14px; border: 3px solid #fff; border-radius: 50%; background: #9dc966; box-shadow: 0 0 0 1px #89ad5f; transition: transform .16s ease, background .16s ease; }
 .timeline-event[data-side="SELL"] .timeline-point { background: #d98b74; box-shadow: 0 0 0 1px #c87b65; }
 .timeline-event[data-side="MIXED"] .timeline-point { background: #8a7fce; box-shadow: 0 0 0 1px #7b70bd; }
 .timeline-event[data-side="DIVIDEND"] .timeline-point { background: #e7ae6a; box-shadow: 0 0 0 1px #cf9857; }
 .timeline-event:hover .timeline-point, .timeline-event.is-active .timeline-point { transform: scale(1.25); }
 .timeline-date { color: #59665d; font-size: 10px; font-weight: 700; white-space: nowrap; }
-.timeline-label { max-width: 130px; overflow: hidden; color: #8a938c; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-date-compact { display: none; }
+.timeline-label { width: 100%; max-width: 150px; overflow: hidden; color: #8a938c; font-size: 10px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-label .asset-company-name { max-width: 130px; overflow: hidden; font-size: 9px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-range-control { display: grid; min-width: 150px; gap: 5px; }
 .timeline-range-control > span { color: #929b94; font-size: 9px; font-weight: 800; letter-spacing: .7px; }
@@ -247,7 +255,21 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .portfolio-subnav > .ui-icon { color: #9baa91; }
 .portfolio-subnav small { margin-left: auto; color: #929b94; font-size: 9px; }
 .global-history-panel { margin-top: 13px; padding: 19px; }
-.global-history-panel .history-chart { height: 220px; margin-top: 8px; }
+.global-history-panel .history-chart { height: 238px; margin-top: 8px; }
+.history-controls { display: flex; align-items: end; gap: 9px; }
+.history-controls label { display: grid; gap: 4px; color: #879188; font-size: 9px; font-weight: 800; letter-spacing: .5px; }
+.history-controls .select-compact { min-width: 130px; }
+.history-series-legend { margin-top: 5px; padding-top: 11px; border-top: 1px solid #edf0ec; }
+.history-series-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; color: #849087; font-size: 9px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; }
+.history-series-toolbar button { padding: 4px 7px; border: 1px solid #e8ece6; border-radius: 6px; background: #fbfcfa; color: #60725a; font-size: 9px; font-weight: 700; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.history-series-toolbar button:hover { border-color: #b6cda1; background: #f3f8ed; }
+.history-series-list { display: flex; max-height: 92px; flex-wrap: wrap; gap: 7px 9px; overflow-y: auto; }
+.history-series-option { display: inline-flex; min-width: 115px; max-width: 220px; align-items: center; gap: 6px; padding: 4px 7px; border: 1px solid #edf0ec; border-radius: 7px; color: #647068; font-size: 10px; cursor: pointer; }
+.history-series-option:hover { border-color: #cbd9bf; background: #fbfcf9; }
+.history-series-option input { width: 12px; height: 12px; flex: 0 0 auto; margin: 0; accent-color: #779d59; }
+.history-series-swatch { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--series-color); }
+.history-series-option > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.movement-heading-actions { display: flex; align-items: center; gap: 8px; }
 .positions-heading-actions { display: flex; align-items: end; gap: 10px; }
 .position-sort-control { display: grid; gap: 4px; color: #879188; font-size: 10px; font-weight: 700; }
 .position-sort-control .select-compact { min-width: 230px; }
@@ -278,11 +300,18 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .position-purchases { padding: 0 17px 12px; border-top: 1px solid #eff1ee; background: #fcfdfb; }
 .position-purchases-heading { display: flex; align-items: center; gap: 10px; padding: 12px 0 4px; color: #657069; font-size: 10px; }
 .position-purchases-heading > span { margin-left: auto; color: #929b94; }
-.position-purchases table { min-width: 950px; }
+.position-purchases table { min-width: 1100px; }
 .position-purchases th { padding: 9px 12px; }
 .position-purchases td { padding: 10px 12px; }
 .position-purchases td:last-child > span { display: grid; gap: 3px; }
 .position-purchases td:last-child small { font-size: 9px; }
+.position-purchase-actions { display: flex; align-items: center; gap: 9px; }
+.position-edit-link { display: grid; width: 25px; height: 25px; place-items: center; padding: 0; border: 1px solid #e8eee6; border-radius: 7px; background: #f8faf6; color: #64834f; cursor: pointer; transition: transform .16s ease, border-color .16s ease, background .16s ease, color .16s ease; }
+.position-edit-link .ui-icon { width: 13px; height: 13px; }
+.position-edit-link:hover { transform: translateY(-1px); border-color: #cdddc0; background: #eff6e7; color: #496e38; }
+.position-edit-link:focus-visible { outline: 2px solid #95bd68; outline-offset: 2px; }
+.position-purchase-actions .position-delete-link { white-space: nowrap; }
+.movement-note { display: block; margin-top: 4px; color: #8a938c; font-size: 9px; font-weight: 400; }
 .position-lot-closed { color: #929b94; font-size: 9px; }
 .position-purchases-empty { padding: 16px 0 5px; color: #879188; font-size: 10px; }
 @media (max-width: 950px) { .position-history-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 13px; } }
@@ -375,6 +404,15 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .portfolio-subnav:hover { background: #29382c; color: #d7edc1; }
 :root.dark-theme .portfolio-subnav { color: #c1ccc4; }
 :root.dark-theme .position-sort-control { color: #a4b0a7; }
+:root.dark-theme .position-edit-link { border-color: #3a493e; background: #202a23; color: #c5dda9; }
+:root.dark-theme .position-edit-link:hover { border-color: #607654; background: #29382c; color: #d7edc1; }
+:root.dark-theme .history-controls label { color: #a4b0a7; }
+:root.dark-theme .history-series-legend { border-top-color: #344139; }
+:root.dark-theme .history-series-toolbar { color: #a4b0a7; }
+:root.dark-theme .history-series-toolbar button { border-color: #3a493e; background: #253229; color: #c0d0b1; }
+:root.dark-theme .history-series-toolbar button:hover { border-color: #617c4d; background: #2b3a2d; }
+:root.dark-theme .history-series-option { border-color: #344139; color: #c0cbc2; }
+:root.dark-theme .history-series-option:hover { border-color: #53674b; background: #202c24; }
 :root.dark-theme .icon-button,
 :root.dark-theme .small-link,
 :root.dark-theme .theme-toggle,
@@ -417,6 +455,11 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .dividend-calendar-number,
 :root.dark-theme .timeline-date,
 :root.dark-theme .timeline-label { color: #c5d0c8; }
+:root.dark-theme .timeline-track::before { background: #354139; }
+:root.dark-theme .timeline-viewport { scrollbar-color: #56624f transparent; }
+:root.dark-theme .timeline-page-button { border-color: #39463d; background: #202a23; color: #c5d0c8; }
+:root.dark-theme .timeline-page-button:hover:not(:disabled) { border-color: #607654; background: #29382c; color: #d7edc1; }
+:root.dark-theme .timeline-page-caption { color: #a4b0a7; }
 :root.dark-theme .asset-company-name { color: #a4b0a7; }
 :root.dark-theme .timeline-tooltip-heading,
 :root.dark-theme .timeline-tooltip-operation + .timeline-tooltip-operation,
@@ -430,7 +473,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .button-danger { border-color: #69433b; background: #352522; color: #f0b2a3; }
 :root.dark-theme .app-loading { background: #111713e8; }
 :root.dark-theme .composition-toolbar { color: #a4b0a7; }
-.transaction-history-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 13px; margin-bottom: 14px; }
+.transaction-history-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin-bottom: 14px; }
 .transaction-history-grid .activity-timeline-panel { min-width: 0; margin-bottom: 0; }
 .transaction-calendar-panel { min-width: 0; padding: 19px; }
 .dividend-calendar-day.has-transactions { border-color: #e4ecd9; background: #f8fbf3; }
@@ -440,6 +483,14 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .dividend-calendar-day.has-transactions:hover { border-color: #607654; background: #29382c; }
 :root.dark-theme .dividend-calendar-day.has-transactions.is-selected { border-color: #8aa66d; background: #2a3928; }
 @media (max-width: 950px) { .transaction-history-grid { grid-template-columns: 1fr; } }
+@media (max-width: 950px) {
+  .timeline-track { min-width: 100%; }
+  .timeline-date { white-space: normal; }
+  .timeline-date-full { display: none; }
+  .timeline-date-compact { display: inline; }
+  .timeline-label { max-height: 2.2em; font-size: 8px; line-height: 1.1; white-space: normal; overflow-wrap: anywhere; }
+  .timeline-label .asset-company-name { display: none; }
+}
 @media (max-width: 680px) { .transaction-calendar-panel { padding: 15px; } }
 @media (max-width: 680px) {
   #page-positions > .page-heading { align-items: flex-start; flex-direction: column; }
@@ -447,4 +498,14 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
   .position-sort-control .select-compact { width: 100%; min-width: 0; }
   .global-history-panel { padding: 15px; }
   .global-history-panel .panel-heading { align-items: flex-start; }
+  .history-controls { width: 100%; align-items: stretch; flex-direction: column; }
+  .history-controls .select-compact { width: 100%; }
+  .global-history-panel .panel-heading { flex-wrap: wrap; }
+  .history-series-list { max-height: 150px; }
+  .movement-heading-actions { flex-wrap: wrap; }
+  .timeline-carousel.has-pages { grid-template-columns: 24px minmax(0, 1fr) 24px; gap: 3px; }
+  .timeline-page-button { width: 24px; height: 24px; }
+  .timeline-viewport { overflow-x: hidden; padding-right: 0; padding-left: 0; }
+  .timeline-event { gap: 5px; padding-right: 1px; padding-left: 1px; }
+  .timeline-point { width: 12px; height: 12px; }
 }

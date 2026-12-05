@@ -27,6 +27,7 @@ from app.main import (
     delete_portfolio,
     delete_position,
     ensure_transaction_bank_column,
+    history_period_for_span,
     market_asset_names,
     list_transactions,
     open_tickers_for_portfolio,
@@ -35,6 +36,10 @@ from app.main import (
     resolve_asset_names,
     resolve_market_history,
     resolve_market_quotes,
+    remove_transaction,
+    subtract_months,
+    total_portfolio_history,
+    update_transaction,
 )
 
 
@@ -213,6 +218,84 @@ class PositionAccountingTests(unittest.TestCase):
                 )
         engine.dispose()
 
+    def test_transaction_edits_and_deletes_preserve_valid_lot_sequences_and_user_scope(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        first_day = date.today() - timedelta(days=2)
+        second_day = first_day + timedelta(days=1)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            other_user = User(email="other@example.com", password_hash="unused")
+            db.add_all([owner, other_user])
+            db.commit()
+            portfolio = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            other_portfolio = Portfolio(user_id=other_user.id, name="Otra", strategy="Otra")
+            db.add_all([portfolio, other_portfolio])
+            db.commit()
+            purchase = Transaction(
+                user_id=owner.id,
+                portfolio_id=portfolio.id,
+                ticker="ACME",
+                side="BUY",
+                quantity=Decimal("5"),
+                price=Decimal("100"),
+                traded_at=first_day,
+            )
+            sale = Transaction(
+                user_id=owner.id,
+                portfolio_id=portfolio.id,
+                ticker="ACME",
+                side="SELL",
+                quantity=Decimal("3"),
+                price=Decimal("120"),
+                traded_at=second_day,
+            )
+            other_purchase = Transaction(
+                user_id=other_user.id,
+                portfolio_id=other_portfolio.id,
+                ticker="ACME",
+                side="BUY",
+                quantity=Decimal("1"),
+                price=Decimal("100"),
+                traded_at=first_day,
+            )
+            db.add_all([purchase, sale, other_purchase])
+            db.commit()
+            purchase_id, sale_id, other_purchase_id = purchase.id, sale.id, other_purchase.id
+            edited_purchase = TransactionInput(
+                portfolio_id=portfolio.id,
+                ticker="ACME",
+                side="BUY",
+                asset_type="accion",
+                bank="ING",
+                quantity=Decimal("2"),
+                price=Decimal("95"),
+                traded_at=first_day,
+            )
+            with self.assertRaises(HTTPException) as invalid_edit:
+                update_transaction(purchase_id, edited_purchase, owner, db)
+            self.assertEqual(invalid_edit.exception.status_code, 422)
+            self.assertEqual(db.get(Transaction, purchase_id).quantity, Decimal("5"))
+
+            edited_purchase.quantity = Decimal("4")
+            update_transaction(purchase_id, edited_purchase, owner, db)
+            self.assertEqual(db.get(Transaction, purchase_id).bank, "ING")
+            with self.assertRaises(HTTPException) as invalid_delete:
+                remove_transaction(purchase_id, owner, db)
+            self.assertEqual(invalid_delete.exception.status_code, 422)
+            with self.assertRaises(HTTPException) as wrong_owner:
+                remove_transaction(other_purchase_id, owner, db)
+            self.assertEqual(wrong_owner.exception.status_code, 404)
+
+            remove_transaction(sale_id, owner, db)
+            remove_transaction(purchase_id, owner, db)
+            self.assertEqual(list_transactions(owner, db), [])
+        engine.dispose()
+
     def test_global_history_combines_matching_tickers_across_portfolios(self):
         engine = create_engine(
             "sqlite://",
@@ -254,6 +337,163 @@ class PositionAccountingTests(unittest.TestCase):
                 {"date": second_day.isoformat(), "value": 60.0},
             ],
         )
+        engine.dispose()
+
+    def test_global_history_can_be_grouped_by_asset_ticker_and_portfolio(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        first_day = date.today() - timedelta(days=2)
+        second_day = first_day + timedelta(days=1)
+        price_history = {
+            "ACME": {first_day: 10.0, second_day: 12.0},
+            "BETA": {first_day: 5.0, second_day: 6.0},
+        }
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            long_term = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            dividends = Portfolio(user_id=owner.id, name="Dividendos", strategy="Dividendos")
+            db.add_all([long_term, dividends])
+            db.commit()
+            db.add_all([
+                Asset(user_id=owner.id, ticker="ACME", asset_type="accion"),
+                Asset(user_id=owner.id, ticker="BETA", asset_type="etf"),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=long_term.id,
+                    ticker="ACME",
+                    side="BUY",
+                    quantity=Decimal("2"),
+                    price=Decimal("10"),
+                    traded_at=first_day,
+                ),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=dividends.id,
+                    ticker="ACME",
+                    side="BUY",
+                    quantity=Decimal("3"),
+                    price=Decimal("10"),
+                    traded_at=first_day,
+                ),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=dividends.id,
+                    ticker="BETA",
+                    side="BUY",
+                    quantity=Decimal("1"),
+                    price=Decimal("5"),
+                    traded_at=first_day,
+                ),
+            ])
+            db.commit()
+
+            def resolve_history(ticker, period, start, end, session):
+                return price_history[ticker], False
+
+            with patch("app.main.resolve_market_history", side_effect=resolve_history):
+                by_portfolio = total_portfolio_history(
+                    "custom", "portfolio", first_day, second_day, owner, db
+                )
+                by_asset_type = total_portfolio_history(
+                    "custom", "asset_type", first_day, second_day, owner, db
+                )
+                by_ticker = total_portfolio_history(
+                    "custom", "ticker", first_day, second_day, owner, db
+                )
+
+        self.assertEqual(
+            {item["name"]: item["points"][-1]["value"] for item in by_portfolio["series"]},
+            {"Dividendos": 42.0, "Largo plazo": 24.0},
+        )
+        self.assertEqual(
+            {item["name"]: item["points"][-1]["value"] for item in by_asset_type["series"]},
+            {"Acción": 60.0, "ETF": 6.0},
+        )
+        self.assertEqual(
+            {item["name"]: item["points"][-1]["value"] for item in by_ticker["series"]},
+            {"ACME": 60.0, "BETA": 6.0},
+        )
+        self.assertEqual(by_portfolio["points"][-1]["value"], 66.0)
+        engine.dispose()
+
+    def test_global_history_supports_ytd_all_and_custom_ranges(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        today = date.today()
+        first_day = today - timedelta(days=5)
+        custom_start = first_day - timedelta(days=2)
+        custom_end = today - timedelta(days=1)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            portfolio = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            db.add(portfolio)
+            db.commit()
+            db.add(Transaction(
+                user_id=owner.id,
+                portfolio_id=portfolio.id,
+                ticker="ACME",
+                side="BUY",
+                quantity=Decimal("2"),
+                price=Decimal("10"),
+                traded_at=first_day,
+            ))
+            db.commit()
+            intervals = []
+
+            def resolve_history(ticker, period, start, end, session):
+                intervals.append((period, start, end))
+                return {end: 10.0}, False
+
+            with patch("app.main.resolve_market_history", side_effect=resolve_history):
+                ytd = total_portfolio_history("ytd", "total", None, None, owner, db)
+                all_time = total_portfolio_history("all", "total", None, None, owner, db)
+                three_months = total_portfolio_history(
+                    "3months", "total", None, None, owner, db
+                )
+                six_months = total_portfolio_history(
+                    "6months", "total", None, None, owner, db
+                )
+                one_year = total_portfolio_history("year", "total", None, None, owner, db)
+                custom = total_portfolio_history(
+                    "custom", "total", custom_start, custom_end, owner, db
+                )
+                with self.assertRaises(HTTPException) as future_range:
+                    total_portfolio_history(
+                        "custom", "total", custom_start, today + timedelta(days=1), owner, db
+                    )
+
+        self.assertEqual(ytd["points"][-1]["date"], today.isoformat())
+        self.assertEqual(all_time["points"][-1]["date"], today.isoformat())
+        self.assertEqual(custom["points"][-1]["date"], custom_end.isoformat())
+        self.assertEqual(subtract_months(date(2024, 8, 31), 6), date(2024, 2, 29))
+        expected_ranges = [
+            (today.replace(month=1, day=1), today),
+            (first_day, today),
+            (subtract_months(today, 3), today),
+            (subtract_months(today, 6), today),
+            (subtract_months(today, 12), today),
+            (custom_start, custom_end),
+        ]
+        self.assertEqual(
+            intervals,
+            [
+                (history_period_for_span(start, end), start, end)
+                for start, end in expected_ranges
+            ],
+        )
+        self.assertEqual(future_range.exception.status_code, 422)
         engine.dispose()
 
     def test_existing_transactions_get_an_idempotent_bank_column_migration(self):

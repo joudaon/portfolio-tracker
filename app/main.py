@@ -6,6 +6,7 @@ import os
 import threading
 import time
 from bisect import bisect_right
+from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -265,6 +266,44 @@ def user_transactions(db: Session, user_id: int, portfolio_id: int | None = None
     if portfolio_id is not None:
         query = query.where(Transaction.portfolio_id == portfolio_id)
     return list(db.scalars(query))
+
+
+def validate_transaction_sequence(
+    transactions: list[Transaction],
+    affected_positions: set[tuple[int, str]],
+) -> None:
+    next_id = max((item.id or 0 for item in transactions), default=0) + 1
+    ordered = sorted(
+        transactions,
+        key=lambda item: (item.traded_at, item.id if item.id is not None else next_id),
+    )
+    quantities: dict[tuple[int, str], Decimal] = defaultdict(Decimal)
+    for item in ordered:
+        key = (item.portfolio_id, item.ticker)
+        if key not in affected_positions:
+            continue
+        if item.side == "BUY":
+            quantities[key] += item.quantity
+        else:
+            quantities[key] -= item.quantity
+            if quantities[key] < 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Este cambio dejaría una venta de {item.ticker} sin unidades "
+                        f"suficientes el {item.traded_at.isoformat()}"
+                    ),
+                )
+
+
+def save_asset_type(db: Session, user_id: int, ticker: str, asset_type: str) -> None:
+    asset = db.scalar(
+        select(Asset).where(Asset.user_id == user_id, Asset.ticker == ticker)
+    )
+    if asset is None:
+        db.add(Asset(user_id=user_id, ticker=ticker, asset_type=asset_type))
+    else:
+        asset.asset_type = asset_type
 
 
 def calculate_positions(transactions: list[Transaction]) -> dict[tuple[int, str], dict[str, Decimal]]:
@@ -899,17 +938,6 @@ def create_transaction(
 ):
     owned_portfolio(db, user.id, data.portfolio_id)
     existing = user_transactions(db, user.id, data.portfolio_id)
-    positions = calculate_positions(existing)
-    available = positions.get((data.portfolio_id, data.ticker), {}).get("quantity", Decimal(0))
-    if data.side == "SELL" and data.quantity > available:
-        raise HTTPException(status_code=422, detail="No puedes vender más unidades de las que tienes")
-    asset = db.scalar(
-        select(Asset).where(Asset.user_id == user.id, Asset.ticker == data.ticker)
-    )
-    if asset is None:
-        db.add(Asset(user_id=user.id, ticker=data.ticker, asset_type=data.asset_type))
-    else:
-        asset.asset_type = data.asset_type
     transaction = Transaction(
         user_id=user.id,
         portfolio_id=data.portfolio_id,
@@ -920,10 +948,88 @@ def create_transaction(
         price=data.price,
         traded_at=data.traded_at,
     )
+    validate_transaction_sequence(
+        [*existing, transaction],
+        {(data.portfolio_id, data.ticker)},
+    )
+    save_asset_type(db, user.id, data.ticker, data.asset_type)
     db.add(transaction)
     db.commit()
     db.refresh(transaction)
     return {"id": transaction.id}
+
+
+@app.patch("/api/transactions/{transaction_id}")
+def update_transaction(
+    transaction_id: int,
+    data: TransactionInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    transaction = db.scalar(
+        select(Transaction).where(
+            Transaction.id == transaction_id,
+            Transaction.user_id == user.id,
+        )
+    )
+    if transaction is None:
+        raise HTTPException(status_code=404, detail="No se encontró ese movimiento")
+    owned_portfolio(db, user.id, data.portfolio_id)
+    old_position = (transaction.portfolio_id, transaction.ticker)
+    new_position = (data.portfolio_id, data.ticker)
+    candidate = user_transactions(db, user.id)
+    replacement = Transaction(
+        id=transaction.id,
+        user_id=user.id,
+        portfolio_id=data.portfolio_id,
+        ticker=data.ticker,
+        side=data.side,
+        bank=data.bank,
+        quantity=data.quantity,
+        price=data.price,
+        traded_at=data.traded_at,
+    )
+    candidate = [
+        replacement if item.id == transaction_id else item
+        for item in candidate
+    ]
+    validate_transaction_sequence(candidate, {old_position, new_position})
+
+    transaction.portfolio_id = data.portfolio_id
+    transaction.ticker = data.ticker
+    transaction.side = data.side
+    transaction.bank = data.bank
+    transaction.quantity = data.quantity
+    transaction.price = data.price
+    transaction.traded_at = data.traded_at
+    save_asset_type(db, user.id, data.ticker, data.asset_type)
+    db.commit()
+    return {"id": transaction.id}
+
+
+@app.delete("/api/transactions/{transaction_id}")
+def remove_transaction(
+    transaction_id: int,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    transaction = db.scalar(
+        select(Transaction).where(
+            Transaction.id == transaction_id,
+            Transaction.user_id == user.id,
+        )
+    )
+    if transaction is None:
+        raise HTTPException(status_code=404, detail="No se encontró ese movimiento")
+    affected_position = (transaction.portfolio_id, transaction.ticker)
+    candidate = [
+        item for item in user_transactions(db, user.id)
+        if item.id != transaction_id
+    ]
+    validate_transaction_sequence(candidate, {affected_position})
+    db.delete(transaction)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/dividends")
@@ -1027,14 +1133,224 @@ def portfolio_history_data(
     }
 
 
+def history_series_data(
+    transactions: list[Transaction],
+    start: date,
+    end: date,
+    period: str,
+    db: Session,
+    group_by: str = "total",
+    portfolio_names: dict[int, str] | None = None,
+    asset_types: dict[str, str] | None = None,
+):
+    tickers = sorted({item.ticker for item in transactions})
+    if not tickers:
+        return {
+            "points": [],
+            "series": [],
+            "stale_tickers": [],
+            "unavailable_tickers": [],
+        }
+
+    histories: dict[str, dict[date, float]] = {}
+    stale_tickers = []
+    unavailable_tickers = []
+    for ticker in tickers:
+        histories[ticker], stale = resolve_market_history(
+            ticker, period, start, end, db
+        )
+        if stale:
+            stale_tickers.append(ticker)
+        if not histories[ticker]:
+            unavailable_tickers.append(ticker)
+
+    db.commit()
+    dates = sorted({
+        day
+        for history in histories.values()
+        for day in history
+        if start <= day <= end
+    })
+    if not dates:
+        return {
+            "points": [],
+            "series": [],
+            "stale_tickers": stale_tickers,
+            "unavailable_tickers": unavailable_tickers,
+        }
+
+    groups: dict[str, tuple[str, list[Transaction]]] = {}
+    for transaction in transactions:
+        if group_by == "ticker":
+            group_key = f"ticker:{transaction.ticker}"
+            group_name = transaction.ticker
+        elif group_by == "asset_type":
+            asset_type = (asset_types or {}).get(transaction.ticker, "alternativo")
+            group_key = f"asset_type:{asset_type}"
+            group_name = {
+                "accion": "Acción",
+                "etf": "ETF",
+                "fondo": "Fondo",
+                "alternativo": "Alternativo",
+            }.get(asset_type, "Alternativo")
+        elif group_by == "portfolio":
+            group_key = f"portfolio:{transaction.portfolio_id}"
+            group_name = (portfolio_names or {}).get(
+                transaction.portfolio_id, f"Cartera {transaction.portfolio_id}"
+            )
+        else:
+            group_key = "total"
+            group_name = "Patrimonio total"
+        group_name, group_transactions = groups.setdefault(
+            group_key,
+            (group_name, []),
+        )
+        group_transactions.append(transaction)
+
+    series = []
+    for group_name, group_transactions in sorted(
+        groups.values(),
+        key=lambda item: (item[0].casefold(), item[0]),
+    ):
+        transactions_by_ticker: dict[str, list[Transaction]] = defaultdict(list)
+        for transaction in group_transactions:
+            transactions_by_ticker[transaction.ticker].append(transaction)
+
+        quantity_by_ticker = {ticker: Decimal(0) for ticker in transactions_by_ticker}
+        trade_indexes = {ticker: 0 for ticker in transactions_by_ticker}
+        price_dates = {ticker: sorted(histories[ticker]) for ticker in transactions_by_ticker}
+        points = []
+        for day in dates:
+            value = 0.0
+            for ticker, ticker_transactions in transactions_by_ticker.items():
+                index = trade_indexes[ticker]
+                while (
+                    index < len(ticker_transactions)
+                    and ticker_transactions[index].traded_at <= day
+                ):
+                    transaction = ticker_transactions[index]
+                    quantity_by_ticker[ticker] += transaction.quantity * (
+                        1 if transaction.side == "BUY" else -1
+                    )
+                    index += 1
+                trade_indexes[ticker] = index
+
+                available_price_dates = price_dates[ticker]
+                price_index = bisect_right(available_price_dates, day) - 1
+                quantity = quantity_by_ticker[ticker]
+                if quantity > 0 and price_index >= 0:
+                    value += float(quantity) * histories[ticker][available_price_dates[price_index]]
+            points.append({"date": day.isoformat(), "value": value})
+        series.append({"name": group_name, "points": points})
+
+    total_by_date: dict[str, float] = defaultdict(float)
+    for item in series:
+        for point in item["points"]:
+            total_by_date[point["date"]] += point["value"]
+    return {
+        "points": [
+            {"date": day, "value": value}
+            for day, value in sorted(total_by_date.items())
+        ],
+        "series": series,
+        "stale_tickers": stale_tickers,
+        "unavailable_tickers": unavailable_tickers,
+    }
+
+
+def subtract_one_month(day: date) -> date:
+    return subtract_months(day, 1)
+
+
+def subtract_months(day: date, months: int) -> date:
+    month_index = day.month - 1 - months
+    year = day.year + month_index // 12
+    month = month_index % 12 + 1
+    return day.replace(year=year, month=month, day=min(day.day, monthrange(year, month)[1]))
+
+
+def history_period_for_span(start: date, end: date) -> str:
+    span_days = (end - start).days
+    if span_days <= 35:
+        return "1mo"
+    if span_days <= 100:
+        return "3mo"
+    if span_days <= 190:
+        return "6mo"
+    if span_days <= 380:
+        return "1y"
+    if span_days <= 740:
+        return "2y"
+    if span_days <= 1830:
+        return "5y"
+    if span_days <= 3655:
+        return "10y"
+    return "max"
+
+
 @app.get("/api/history")
 def total_portfolio_history(
-    days: Annotated[int, Query(ge=30, le=365)] = 90,
+    history_range: Annotated[
+        Literal["month", "3months", "6months", "year", "ytd", "all", "custom"],
+        Query(alias="range"),
+    ] = "month",
+    group_by: Literal["total", "asset_type", "ticker", "portfolio"] = "total",
+    start: date | None = None,
+    end: date | None = None,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
     transactions = user_transactions(db, user.id)
-    return portfolio_history_data(transactions, days, db)
+    today = date.today()
+    if history_range == "month":
+        start = subtract_one_month(today)
+        end = today
+    elif history_range == "3months":
+        start = subtract_months(today, 3)
+        end = today
+    elif history_range == "6months":
+        start = subtract_months(today, 6)
+        end = today
+    elif history_range == "year":
+        start = subtract_months(today, 12)
+        end = today
+    elif history_range == "ytd":
+        start = today.replace(month=1, day=1)
+        end = today
+    elif history_range == "all":
+        if not transactions:
+            return {
+                "points": [],
+                "series": [],
+                "stale_tickers": [],
+                "unavailable_tickers": [],
+            }
+        start = min(transaction.traded_at for transaction in transactions)
+        end = today
+    elif start is None or end is None or start > end or end > today:
+        raise HTTPException(
+            status_code=422,
+            detail="Selecciona un intervalo personalizado válido",
+        )
+
+    assets = {
+        asset.ticker: asset.asset_type
+        for asset in db.scalars(select(Asset).where(Asset.user_id == user.id))
+    }
+    portfolios = {
+        portfolio.id: portfolio.name
+        for portfolio in db.scalars(select(Portfolio).where(Portfolio.user_id == user.id))
+    }
+    return history_series_data(
+        transactions,
+        start,
+        end,
+        history_period_for_span(start, end),
+        db,
+        group_by,
+        portfolios,
+        assets,
+    )
 
 
 @app.get("/api/portfolios/{portfolio_id}/history")

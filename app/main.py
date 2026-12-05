@@ -1,0 +1,530 @@
+from __future__ import annotations
+
+import logging
+import math
+import os
+import threading
+import time
+from bisect import bisect_right
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Annotated, Literal
+
+import yfinance as yf
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerifyMismatchError
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, create_engine, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from starlette.middleware.sessions import SessionMiddleware
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql+psycopg://portfolio:portfolio_dev@localhost:5432/portfolio",
+)
+SESSION_SECRET = os.getenv("SESSION_SECRET", "")
+if len(SESSION_SECRET) < 32:
+    raise RuntimeError("Configura SESSION_SECRET con al menos 32 caracteres aleatorios")
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+password_hasher = PasswordHasher()
+
+app = FastAPI(title="Nummus Portfolio")
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    same_site="lax",
+    https_only=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+    session_cookie="nummus_session",
+    max_age=60 * 60 * 24 * 14,
+)
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Portfolio(Base):
+    __tablename__ = "portfolios"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    strategy: Mapped[str] = mapped_column(String(80), default="Largo plazo")
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Transaction(Base):
+    __tablename__ = "transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    portfolio_id: Mapped[int] = mapped_column(ForeignKey("portfolios.id", ondelete="CASCADE"), index=True)
+    ticker: Mapped[str] = mapped_column(String(20), index=True)
+    side: Mapped[str] = mapped_column(String(4))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    price: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    traded_at: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Dividend(Base):
+    __tablename__ = "dividends"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    portfolio_id: Mapped[int] = mapped_column(ForeignKey("portfolios.id", ondelete="CASCADE"), index=True)
+    ticker: Mapped[str] = mapped_column(String(20), index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    paid_at: Mapped[date] = mapped_column(Date)
+    notes: Mapped[str] = mapped_column(String(250), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class SignupInput(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if "@" not in value or value.startswith("@") or value.endswith("@"):
+            raise ValueError("Introduce un email válido")
+        return value
+
+
+class LoginInput(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class PortfolioInput(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    strategy: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name", "strategy")
+    @classmethod
+    def trim_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Este campo no puede estar vacío")
+        return value
+
+
+class TransactionInput(BaseModel):
+    portfolio_id: int
+    ticker: str = Field(min_length=1, max_length=20)
+    side: Literal["BUY", "SELL"]
+    quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    price: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    traded_at: date
+
+    @field_validator("ticker")
+    @classmethod
+    def normalize_ticker(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not value:
+            raise ValueError("El ticker no puede estar vacío")
+        return value
+
+
+class DividendInput(BaseModel):
+    portfolio_id: int
+    ticker: str = Field(min_length=1, max_length=20)
+    amount: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    paid_at: date
+    notes: str = Field(default="", max_length=250)
+
+    @field_validator("ticker")
+    @classmethod
+    def normalize_ticker(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not value:
+            raise ValueError("El ticker no puede estar vacío")
+        return value
+
+
+def get_db():
+    with SessionLocal() as db:
+        yield db
+
+
+def require_user(request: Request, db: Session = Depends(get_db)) -> User:
+    user_id = request.session.get("user_id")
+    if not isinstance(user_id, int):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inicia sesión para continuar")
+    user = db.get(User, user_id)
+    if user is None:
+        request.session.clear()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="La sesión ya no es válida")
+    return user
+
+
+def owned_portfolio(db: Session, user_id: int, portfolio_id: int) -> Portfolio:
+    portfolio = db.scalar(
+        select(Portfolio).where(Portfolio.id == portfolio_id, Portfolio.user_id == user_id)
+    )
+    if portfolio is None:
+        raise HTTPException(status_code=404, detail="No se encontró esa cartera")
+    return portfolio
+
+
+def user_transactions(db: Session, user_id: int, portfolio_id: int | None = None) -> list[Transaction]:
+    query = select(Transaction).where(Transaction.user_id == user_id).order_by(
+        Transaction.traded_at, Transaction.id
+    )
+    if portfolio_id is not None:
+        query = query.where(Transaction.portfolio_id == portfolio_id)
+    return list(db.scalars(query))
+
+
+def calculate_positions(transactions: list[Transaction]) -> dict[tuple[int, str], dict[str, Decimal]]:
+    positions: dict[tuple[int, str], dict[str, Decimal]] = {}
+    for transaction in transactions:
+        key = (transaction.portfolio_id, transaction.ticker)
+        position = positions.setdefault(key, {"quantity": Decimal(0), "average_cost": Decimal(0)})
+        if transaction.side == "BUY":
+            new_quantity = position["quantity"] + transaction.quantity
+            position["average_cost"] = (
+                position["quantity"] * position["average_cost"]
+                + transaction.quantity * transaction.price
+            ) / new_quantity
+            position["quantity"] = new_quantity
+        else:
+            position["quantity"] -= transaction.quantity
+            if position["quantity"] == 0:
+                position["average_cost"] = Decimal(0)
+    return {key: value for key, value in positions.items() if value["quantity"] > 0}
+
+
+_quote_cache: dict[str, tuple[float, float | None]] = {}
+_quote_lock = threading.Lock()
+QUOTE_CACHE_SECONDS = 300
+
+
+def history_in_euros(ticker: str, period: str) -> dict[date, float]:
+    market = yf.Ticker(ticker)
+    history = market.history(period=period, interval="1d", auto_adjust=True)
+    if history.empty:
+        return {}
+    prices = {
+        stamp.date(): float(row["Close"])
+        for stamp, row in history.iterrows()
+        if math.isfinite(float(row["Close"]))
+    }
+    currency = market.fast_info.get("currency")
+    if currency == "EUR":
+        return prices
+    if not currency:
+        raise ValueError(f"Yahoo Finance no indicó la divisa de {ticker}")
+    fx_history = yf.Ticker(f"EUR{currency}=X").history(
+        period=period, interval="1d", auto_adjust=True
+    )
+    fx_rates = {
+        stamp.date(): float(row["Close"])
+        for stamp, row in fx_history.iterrows()
+        if math.isfinite(float(row["Close"])) and float(row["Close"]) > 0
+    }
+    if not fx_rates:
+        raise ValueError(f"No hay tipo de cambio EUR/{currency} disponible")
+    fx_dates = sorted(fx_rates)
+    converted = {}
+    for day, price in prices.items():
+        fx_index = bisect_right(fx_dates, day) - 1
+        if fx_index >= 0:
+            converted[day] = price / fx_rates[fx_dates[fx_index]]
+    return converted
+
+
+def current_quote(ticker: str) -> float | None:
+    now = time.monotonic()
+    with _quote_lock:
+        cached = _quote_cache.get(ticker)
+        if cached and now - cached[0] < QUOTE_CACHE_SECONDS:
+            return cached[1]
+    try:
+        prices = history_in_euros(ticker, "5d")
+        price = prices[max(prices)] if prices else None
+    except Exception as error:
+        logger.warning("No se pudo obtener la cotización de %s: %s", ticker, error)
+        price = None
+    with _quote_lock:
+        _quote_cache[ticker] = (now, price)
+    return price
+
+
+def portfolio_payload(portfolio: Portfolio, positions: dict, quotes: dict[str, float | None]) -> dict:
+    items = []
+    total = 0.0
+    for (portfolio_id, ticker), position in positions.items():
+        if portfolio_id != portfolio.id:
+            continue
+        quote = quotes.get(ticker)
+        market_value = float(position["quantity"]) * quote if quote is not None else None
+        if market_value is not None:
+            total += market_value
+        items.append({
+            "ticker": ticker,
+            "quantity": float(position["quantity"]),
+            "average_cost": float(position["average_cost"]),
+            "price": quote,
+            "market_value": market_value,
+            "change_percent": (
+                (quote / float(position["average_cost"]) - 1) * 100
+                if quote is not None and position["average_cost"] > 0 else None
+            ),
+        })
+    return {
+        "id": portfolio.id,
+        "name": portfolio.name,
+        "strategy": portfolio.strategy,
+        "currency": portfolio.currency,
+        "value": total,
+        "positions": items,
+    }
+
+
+@app.on_event("startup")
+def create_tables() -> None:
+    Base.metadata.create_all(bind=engine)
+
+
+@app.get("/")
+def home():
+    return FileResponse("app/templates/index.html")
+
+
+@app.post("/api/auth/signup", status_code=201)
+def signup(data: SignupInput, request: Request, db: Session = Depends(get_db)):
+    if db.scalar(select(User.id).where(User.email == data.email)) is not None:
+        raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese email")
+    user = User(email=data.email, password_hash=password_hasher.hash(data.password))
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese email") from error
+    db.refresh(user)
+    request.session["user_id"] = user.id
+    return {"email": user.email}
+
+
+@app.post("/api/auth/login")
+def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
+    email = data.email.strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+    try:
+        valid = user is not None and password_hasher.verify(user.password_hash, data.password)
+    except (VerifyMismatchError, InvalidHashError):
+        valid = False
+    if not valid:
+        raise HTTPException(status_code=401, detail="Email o contraseña incorrectos")
+    request.session.clear()
+    request.session["user_id"] = user.id
+    return {"email": user.email}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request):
+    request.session.clear()
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(user: User = Depends(require_user)):
+    return {"email": user.email}
+
+
+@app.get("/api/overview")
+def overview(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    portfolios = list(db.scalars(select(Portfolio).where(Portfolio.user_id == user.id).order_by(Portfolio.id)))
+    positions = calculate_positions(user_transactions(db, user.id))
+    tickers = sorted({ticker for _, ticker in positions})
+    quotes = {ticker: current_quote(ticker) for ticker in tickers}
+    payloads = [portfolio_payload(portfolio, positions, quotes) for portfolio in portfolios]
+    total = sum(portfolio["value"] for portfolio in payloads)
+    asset_values: dict[str, float] = defaultdict(float)
+    for portfolio in payloads:
+        for item in portfolio["positions"]:
+            if item["market_value"] is not None:
+                asset_values[item["ticker"]] += item["market_value"]
+    strategy_values: dict[str, float] = defaultdict(float)
+    for portfolio in payloads:
+        strategy_values[portfolio["strategy"]] += portfolio["value"]
+    return {
+        "total_value": total,
+        "portfolios": payloads,
+        "assets": [{"name": key, "value": value} for key, value in sorted(asset_values.items())],
+        "strategies": [{"name": key, "value": value} for key, value in sorted(strategy_values.items())],
+        "quotes_unavailable": [ticker for ticker, quote in quotes.items() if quote is None],
+    }
+
+
+@app.post("/api/portfolios", status_code=201)
+def create_portfolio(
+    data: PortfolioInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    portfolio = Portfolio(user_id=user.id, name=data.name, strategy=data.strategy)
+    db.add(portfolio)
+    db.commit()
+    db.refresh(portfolio)
+    return {"id": portfolio.id, "name": portfolio.name, "strategy": portfolio.strategy}
+
+
+@app.get("/api/transactions")
+def list_transactions(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    portfolios = {
+        portfolio.id: portfolio.name
+        for portfolio in db.scalars(select(Portfolio).where(Portfolio.user_id == user.id))
+    }
+    return [
+        {
+            "id": item.id,
+            "portfolio_id": item.portfolio_id,
+            "portfolio": portfolios[item.portfolio_id],
+            "ticker": item.ticker,
+            "side": item.side,
+            "quantity": float(item.quantity),
+            "price": float(item.price),
+            "total": float(item.quantity * item.price),
+            "traded_at": item.traded_at.isoformat(),
+        }
+        for item in db.scalars(
+            select(Transaction).where(Transaction.user_id == user.id).order_by(Transaction.traded_at.desc(), Transaction.id.desc())
+        )
+    ]
+
+
+@app.post("/api/transactions", status_code=201)
+def create_transaction(
+    data: TransactionInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    owned_portfolio(db, user.id, data.portfolio_id)
+    existing = user_transactions(db, user.id, data.portfolio_id)
+    positions = calculate_positions(existing)
+    available = positions.get((data.portfolio_id, data.ticker), {}).get("quantity", Decimal(0))
+    if data.side == "SELL" and data.quantity > available:
+        raise HTTPException(status_code=422, detail="No puedes vender más unidades de las que tienes")
+    transaction = Transaction(
+        user_id=user.id,
+        portfolio_id=data.portfolio_id,
+        ticker=data.ticker,
+        side=data.side,
+        quantity=data.quantity,
+        price=data.price,
+        traded_at=data.traded_at,
+    )
+    db.add(transaction)
+    db.commit()
+    db.refresh(transaction)
+    return {"id": transaction.id}
+
+
+@app.get("/api/dividends")
+def list_dividends(user: User = Depends(require_user), db: Session = Depends(get_db)):
+    portfolios = {
+        portfolio.id: portfolio.name
+        for portfolio in db.scalars(select(Portfolio).where(Portfolio.user_id == user.id))
+    }
+    return [
+        {
+            "id": item.id,
+            "portfolio_id": item.portfolio_id,
+            "portfolio": portfolios[item.portfolio_id],
+            "ticker": item.ticker,
+            "amount": float(item.amount),
+            "paid_at": item.paid_at.isoformat(),
+            "notes": item.notes,
+        }
+        for item in db.scalars(
+            select(Dividend).where(Dividend.user_id == user.id).order_by(Dividend.paid_at.desc(), Dividend.id.desc())
+        )
+    ]
+
+
+@app.post("/api/dividends", status_code=201)
+def create_dividend(
+    data: DividendInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    owned_portfolio(db, user.id, data.portfolio_id)
+    dividend = Dividend(
+        user_id=user.id,
+        portfolio_id=data.portfolio_id,
+        ticker=data.ticker,
+        amount=data.amount,
+        paid_at=data.paid_at,
+        notes=data.notes.strip(),
+    )
+    db.add(dividend)
+    db.commit()
+    db.refresh(dividend)
+    return {"id": dividend.id}
+
+
+@app.get("/api/portfolios/{portfolio_id}/history")
+def portfolio_history(
+    portfolio_id: int,
+    days: Annotated[int, Query(ge=30, le=365)] = 90,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    owned_portfolio(db, user.id, portfolio_id)
+    transactions = user_transactions(db, user.id, portfolio_id)
+    tickers = sorted({item.ticker for item in transactions})
+    if not tickers:
+        return {"points": []}
+
+    end = date.today()
+    start = end - timedelta(days=days)
+    histories: dict[str, dict[date, float]] = {}
+    for ticker in tickers:
+        try:
+            histories[ticker] = history_in_euros(ticker, f"{days + 15}d")
+        except Exception as error:
+            logger.warning("No se pudo obtener el histórico de %s: %s", ticker, error)
+            histories[ticker] = {}
+
+    dates = sorted({day for history in histories.values() for day in history if start <= day <= end})
+    if not dates:
+        return {"points": []}
+    points = []
+    for day in dates:
+        value = 0.0
+        for ticker in tickers:
+            quantity = sum(
+                float(item.quantity) * (1 if item.side == "BUY" else -1)
+                for item in transactions if item.ticker == ticker and item.traded_at <= day
+            )
+            history = histories[ticker]
+            prior_dates = [quote_day for quote_day in history if quote_day <= day]
+            if quantity > 0 and prior_dates:
+                value += quantity * history[max(prior_dates)]
+        points.append({"date": day.isoformat(), "value": value})
+    return {"points": points}

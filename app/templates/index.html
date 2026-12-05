@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111827">
+  <title>Nummus — tu patrimonio, en perspectiva</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div id="toast" class="toast" role="status"></div>
+  <main id="landing" class="landing">
+    <nav class="landing-nav">
+      <a class="brand" href="#"><span class="brand-mark">n.</span> nummus</a>
+      <div class="nav-links"><a href="#como-funciona">Cómo funciona</a><a href="#privacidad">Privacidad</a></div>
+      <div class="nav-actions"><button class="button button-quiet" data-auth="login">Iniciar sesión</button><button class="button button-dark" data-auth="signup">Crear cuenta <span>↗</span></button></div>
+    </nav>
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="pulse"></span> TU DINERO, CON OTRA PERSPECTIVA</div>
+        <h1>Invierte con<br>la <span>vista clara.</span></h1>
+        <p class="hero-subtitle">Todas tus inversiones en un solo lugar. Sigue tu patrimonio, entiende tus rendimientos y toma decisiones con confianza.</p>
+        <div class="hero-actions"><button class="button button-accent button-large" data-auth="signup">Empieza gratis <span>↗</span></button><button class="text-button" data-auth="login">Ya tengo una cuenta <span>→</span></button></div>
+        <div class="hero-trust"><div class="avatar-stack"><i>J</i><i>M</i><i>A</i><i>+</i></div><span>Un espacio privado para tus finanzas</span></div>
+      </div>
+      <div class="hero-visual">
+        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+        <div class="preview-card">
+          <div class="preview-top"><div><span class="muted-label">PATRIMONIO TOTAL</span><strong>€ 48.295<span class="decimal">,80</span></strong></div><span class="gain-pill">↗ 12,8%</span></div>
+          <div class="preview-chart"><div class="chart-grid"></div><svg viewBox="0 0 540 170" preserveAspectRatio="none" aria-label="Evolución de la cartera"><defs><linearGradient id="area" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#b9f35a" stop-opacity=".26"/><stop offset="1" stop-color="#b9f35a" stop-opacity="0"/></linearGradient></defs><path class="chart-area" d="M0 137 C38 127 48 143 84 114 S132 123 165 94 S216 107 250 72 S301 88 340 61 S385 77 420 43 S462 59 490 24 S523 35 540 12 L540 170 L0 170 Z"/><path class="chart-line" d="M0 137 C38 127 48 143 84 114 S132 123 165 94 S216 107 250 72 S301 88 340 61 S385 77 420 43 S462 59 490 24 S523 35 540 12"/></svg></div>
+          <div class="chart-labels"><span>ENE</span><span>FEB</span><span>MAR</span><span>ABR</span><span>MAY</span><span>JUN</span></div>
+          <div class="preview-assets"><div><span class="asset-icon asset-green">A</span><span><b>Acciones</b><small>12 activos</small></span><strong>€ 26.420</strong></div><div><span class="asset-icon asset-purple">F</span><span><b>Fondos</b><small>4 activos</small></span><strong>€ 14.875</strong></div><div><span class="asset-icon asset-yellow">D</span><span><b>Dividendos</b><small>Este año</small></span><strong>€ 1.240</strong></div></div>
+        </div>
+        <div class="floating-note"><span class="note-icon">↗</span><span><small>RENDIMIENTO ESTE MES</small><b>+ € 1.284,32</b></span></div>
+      </div>
+    </section>
+    <section class="features" id="como-funciona">
+      <div class="section-intro"><span class="eyebrow">TODO EN SU SITIO</span><h2>Una imagen completa.<br><span>Cada decisión, mejor.</span></h2></div>
+      <div class="feature-grid">
+        <article class="feature-card"><div class="feature-icon icon-lime">↗</div><h3>Tu patrimonio, de un vistazo</h3><p>Consolida todas tus carteras y sigue su evolución con gráficos sencillos y claros.</p></article>
+        <article class="feature-card"><div class="feature-icon icon-lilac">◉</div><h3>Cada inversión, bajo control</h3><p>Registra compras, ventas y dividendos. Consulta tu precio medio y el rendimiento actual.</p></article>
+        <article class="feature-card"><div class="feature-icon icon-peach">⌘</div><h3>Diseñado a tu estrategia</h3><p>Separa tus objetivos: largo plazo, dividendos, fondos de acumulación y mucho más.</p></article>
+      </div>
+    </section>
+    <section class="privacy-strip" id="privacidad"><span class="privacy-lock">⌑</span><div><b>Tus finanzas son solo tuyas.</b><span>Contraseñas protegidas y datos aislados para cada usuario.</span></div><button class="text-button" data-auth="signup">Crear mi espacio privado →</button></section>
+    <footer><a class="brand" href="#"><span class="brand-mark">n.</span> nummus</a><span>Una forma más clara de seguir tu patrimonio.</span><span>Los datos de mercado pueden tener retraso.</span></footer>
+  </main>
+
+  <section id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <a class="brand" href="#"><span class="brand-mark">n.</span> nummus</a>
+      <div class="side-label">ESPACIO PERSONAL</div>
+      <nav class="side-nav">
+        <button class="side-link active" data-page="overview"><span>▦</span> Resumen</button>
+        <button class="side-link" data-page="transactions"><span>↔</span> Movimientos</button>
+        <button class="side-link" data-page="dividends"><span>◉</span> Dividendos</button>
+      </nav>
+      <div class="side-portfolio-heading"><span class="side-label">MIS CARTERAS</span><button id="add-portfolio-short" class="icon-button" aria-label="Añadir cartera">+</button></div>
+      <div id="sidebar-portfolios" class="sidebar-portfolios"></div>
+      <div class="sidebar-bottom"><div class="sidebar-security"><span>⌑</span><div><b>Espacio privado</b><small>Tus datos, solo tuyos</small></div></div><button id="logout" class="logout-button">↪ &nbsp; Cerrar sesión</button></div>
+    </aside>
+    <div class="main-area">
+      <header class="topbar"><div class="breadcrumb">Mi espacio <span>/</span> <b id="page-title">Resumen</b></div><div class="user-menu"><span class="live-dot"></span><span id="user-email"></span><div class="user-avatar">N</div></div></header>
+      <main class="workspace">
+        <section id="page-overview" class="page-section">
+          <div class="page-heading"><div><span class="eyebrow">VISTA GENERAL</span><h1>Tu patrimonio <span>en perspectiva.</span></h1><p>Una visión clara de cómo evoluciona cada una de tus inversiones.</p></div><button class="button button-dark" id="new-transaction">＋ Añadir movimiento</button></div>
+          <div id="quote-warning" class="inline-warning hidden"></div>
+          <div class="metric-grid">
+            <article class="metric-card primary-metric"><div class="metric-top"><span>VALOR TOTAL DE CARTERA</span><span class="metric-symbol">↗</span></div><strong id="total-value">€ 0</strong><small>Valor de mercado de tus activos</small></article>
+            <article class="metric-card"><div class="metric-top"><span>CARTERAS ACTIVAS</span><span class="metric-symbol soft">◫</span></div><strong id="portfolio-count">0</strong><small>Objetivos de inversión</small></article>
+            <article class="metric-card"><div class="metric-top"><span>ACTIVOS EN CARTERA</span><span class="metric-symbol soft">◈</span></div><strong id="asset-count">0</strong><small>Posiciones abiertas</small></article>
+            <article class="metric-card"><div class="metric-top"><span>ESTRATEGIAS</span><span class="metric-symbol soft">⌘</span></div><strong id="strategy-count">0</strong><small>Formas de invertir</small></article>
+          </div>
+          <div class="dashboard-grid">
+            <article class="panel performance-panel"><div class="panel-heading"><div><h2>Composición de cartera</h2><p>Distribución por activo y estrategia</p></div><select id="composition-type" class="select-compact"><option value="assets">Por activo</option><option value="strategies">Por estrategia</option></select></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="composition-chart"></canvas><div class="donut-center"><b id="donut-total">€ 0</b><small>valor total</small></div></div><div id="composition-legend" class="chart-legend"></div></div></article>
+            <article class="panel portfolios-panel"><div class="panel-heading"><div><h2>Tus carteras</h2><p>El detalle de cada objetivo</p></div><button id="add-portfolio" class="small-link">＋ Nueva cartera</button></div><div id="portfolio-list" class="portfolio-list"></div><div id="empty-portfolios" class="empty-state hidden"><span>◫</span><b>Empieza creando tu primera cartera</b><button class="button button-accent" id="empty-create-portfolio">Crear cartera</button></div></article>
+          </div>
+          <article id="selected-portfolio" class="panel portfolio-detail hidden"><div class="panel-heading"><div><span class="eyebrow">DETALLE DE CARTERA</span><h2 id="selected-title">Cartera</h2><p id="selected-strategy"></p></div><div class="detail-total"><small>VALOR ACTUAL</small><b id="selected-value"></b></div></div><div class="detail-grid"><div class="position-table-wrap"><h3>Posiciones</h3><div id="position-list"></div></div><div class="history-wrap"><div class="panel-heading"><h3>Evolución estimada</h3><select id="history-days" class="select-compact"><option value="90">3 meses</option><option value="180">6 meses</option><option value="365">1 año</option></select></div><div class="history-chart"><canvas id="history-chart"></canvas></div></div></div></article>
+        </section>
+        <section id="page-transactions" class="page-section hidden">
+          <div class="page-heading"><div><span class="eyebrow">ACTIVIDAD</span><h1>Movimientos <span>de inversión.</span></h1><p>Compras y ventas, siempre al día.</p></div><button class="button button-dark" id="new-transaction-page">＋ Añadir movimiento</button></div>
+          <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p id="transaction-count">Todos tus movimientos</p></div><div class="filters"><input id="filter-ticker" class="input-compact" placeholder="Filtrar ticker"><select id="filter-portfolio" class="select-compact"><option value="">Todas las carteras</option></select><select id="filter-side" class="select-compact"><option value="">Compra y venta</option><option value="BUY">Compras</option><option value="SELL">Ventas</option></select></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>TIPO</th><th>UNIDADES</th><th>PRECIO</th><th>TOTAL</th><th>FECHA</th></tr></thead><tbody id="transactions-body"></tbody></table></div><div id="transactions-empty" class="empty-state hidden">Aún no tienes movimientos registrados.</div></article>
+        </section>
+        <section id="page-dividends" class="page-section hidden">
+          <div class="page-heading"><div><span class="eyebrow">INGRESOS PASIVOS</span><h1>Dividendos <span>que suman.</span></h1><p>Registra tus ingresos y descubre cómo crecen con el tiempo.</p></div><button class="button button-dark" id="new-dividend">＋ Añadir dividendo</button></div>
+          <div class="metric-grid dividend-metrics"><article class="metric-card primary-metric"><div class="metric-top"><span>DIVIDENDOS REGISTRADOS</span><span class="metric-symbol">◉</span></div><strong id="dividend-total">€ 0</strong><small>Ingresos acumulados</small></article><article class="metric-card"><div class="metric-top"><span>PAGOS REGISTRADOS</span><span class="metric-symbol soft">↗</span></div><strong id="dividend-count">0</strong><small>Abonos en el historial</small></article></div>
+          <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de dividendos</h2><p>Todos tus ingresos por distribución</p></div><div class="filters"><input id="dividend-filter-ticker" class="input-compact" placeholder="Filtrar ticker"><select id="dividend-filter-portfolio" class="select-compact"><option value="">Todas las carteras</option></select></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>IMPORTE</th><th>FECHA DE COBRO</th><th>NOTAS</th></tr></thead><tbody id="dividends-body"></tbody></table></div><div id="dividends-empty" class="empty-state hidden">Todavía no has añadido dividendos.</div></article>
+        </section>
+      </main>
+    </div>
+  </section>
+
+  <div id="auth-modal" class="modal-backdrop hidden"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button class="modal-close" data-close aria-label="Cerrar">×</button><a class="brand modal-brand" href="#"><span class="brand-mark">n.</span> nummus</a><span id="auth-kicker" class="eyebrow">TU ESPACIO PRIVADO</span><h2 id="auth-title">Empieza a verlo claro.</h2><p id="auth-description">Crea tu cuenta para empezar a seguir tus inversiones.</p><form id="auth-form"><label>Email<input name="email" type="email" autocomplete="email" required placeholder="tu@email.com"></label><label>Contraseña<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required placeholder="Al menos 8 caracteres"><small id="password-hint">Usa al menos 8 caracteres.</small></label><button id="auth-submit" class="button button-accent button-full" type="submit">Crear cuenta <span>↗</span></button></form><div class="modal-switch"><span id="switch-copy">¿Ya tienes una cuenta?</span> <button id="auth-switch">Inicia sesión</button></div></section></div>
+  <div id="form-modal" class="modal-backdrop hidden"><section class="modal-card form-modal-card" role="dialog" aria-modal="true"><button class="modal-close" data-close aria-label="Cerrar">×</button><span class="eyebrow">TU CARTERA, A TU MANERA</span><h2 id="form-title">Añadir movimiento</h2><p id="form-description">Registra una operación para mantener tu cartera actualizada.</p><form id="data-form"></form></section></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

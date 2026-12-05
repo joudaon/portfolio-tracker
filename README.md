@@ -1,1 +1,125 @@
-# portfolio-tracker
+# Nummus — Portfolio tracker
+
+Aplicación web para tener una vista privada y consolidada de tus inversiones. Organiza los activos en carteras por estrategia, registra compras, ventas y dividendos, y consulta el valor estimado de mercado y su evolución histórica.
+
+## 1. Preparar la configuración
+
+Si todavía no tienes un archivo `.env`, copia la plantilla:
+
+```bash
+cp .env.example .env
+```
+
+Edita `.env` y sustituye `POSTGRES_PASSWORD` y `SESSION_SECRET` por valores propios. Puedes generarlos con:
+
+```bash
+openssl rand -hex 24
+openssl rand -hex 32
+```
+
+Usa el primer valor para `POSTGRES_PASSWORD` y el segundo para `SESSION_SECRET`. La aplicación requiere un `SESSION_SECRET` de al menos 32 caracteres. No compartas ni subas `.env` al repositorio; está excluido por `.gitignore`.
+
+## 2. Arrancar la aplicación con Docker
+
+Desde la raíz del proyecto:
+
+```bash
+docker compose up --build -d
+```
+
+Abre [http://localhost:8000](http://localhost:8000) y crea tu cuenta. Si cambias `APP_PORT` en `.env`, usa ese puerto en la URL.
+
+Si los servicios ya estaban levantados antes de añadir la publicación del puerto PostgreSQL, aplica la configuración con:
+
+```bash
+docker compose up -d
+```
+
+La base de datos queda publicada únicamente en `127.0.0.1` (tu propio equipo), no en otras interfaces de red.
+
+Para consultar los logs:
+
+```bash
+docker compose logs -f web
+```
+
+Para detener los contenedores sin borrar la base de datos:
+
+```bash
+docker compose down
+```
+
+PostgreSQL guarda los datos en el volumen Docker `portfolio_db`. **No uses `docker compose down -v` salvo que quieras borrar también los datos persistidos.**
+
+## 3. Conectarse a PostgreSQL y consultar los datos
+
+Con los contenedores arrancados, puedes conectar una herramienta de base de datos (DBeaver, pgAdmin, DataGrip) con estos valores. Los valores indicados son los de `.env.example`; si personalizaste `.env`, usa los tuyos:
+
+| Campo | Valor predeterminado |
+| --- | --- |
+| Host | `127.0.0.1` |
+| Puerto | `5432` (`POSTGRES_PORT`) |
+| Base de datos | `portfolio` (`POSTGRES_DB`) |
+| Usuario | `portfolio` (`POSTGRES_USER`) |
+| Contraseña | `change-me` (`POSTGRES_PASSWORD`) |
+| Cadena de conexión | `postgresql://portfolio:change-me@127.0.0.1:5432/portfolio` |
+
+Para conectar desde una terminal con `psql` instalado en el host, ejecuta:
+
+```bash
+psql -h 127.0.0.1 -p 5432 -U portfolio -d portfolio
+```
+
+`psql` pedirá la contraseña. Si cambiaste `POSTGRES_PORT`, `POSTGRES_DB` o `POSTGRES_USER` en `.env`, actualiza esos valores en el comando y en tu cliente gráfico. Si el puerto `5432` ya está ocupado, configura `POSTGRES_PORT=5433` en `.env` y conecta al puerto `5433`.
+
+También puedes abrir `psql` directamente dentro del contenedor, sin instalar un cliente:
+
+```bash
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Este comando usa el usuario y el nombre de base de datos definidos en `.env`. Una vez dentro de `psql`, puedes listar las tablas:
+
+```sql
+\dt
+```
+
+Las tablas principales son `users`, `portfolios`, `transactions` y `dividends`. Ejemplos de consultas:
+
+```sql
+SELECT id, email, created_at FROM users;
+SELECT id, user_id, name, strategy, currency FROM portfolios;
+SELECT user_id, portfolio_id, ticker, side, quantity, price, traded_at
+FROM transactions
+ORDER BY traded_at DESC;
+SELECT user_id, portfolio_id, ticker, amount, paid_at, notes
+FROM dividends
+ORDER BY paid_at DESC;
+```
+
+Sal de la consola con `\q`. Las contraseñas de los usuarios se guardan como hashes Argon2id en `password_hash`, no en texto claro; evita consultar o compartir ese campo.
+
+> **Si la contraseña no coincide:** PostgreSQL solo aplica `POSTGRES_PASSWORD` cuando inicializa por primera vez el volumen. Cambiar `.env` después no cambia automáticamente la contraseña guardada en la base de datos. Conéctate mediante `docker compose exec` usando la contraseña actual y ejecuta `ALTER ROLE portfolio WITH PASSWORD 'tu_nueva_password';` (sustituye `portfolio` si cambiaste `POSTGRES_USER`). Actualiza también `POSTGRES_PASSWORD` en `.env` con el mismo valor y recrea el servicio web con `docker compose up -d --force-recreate web`. No borres el volumen para cambiar una contraseña: perderías todos los datos.
+
+## Funcionalidades
+
+- Registro e inicio de sesión con contraseñas de al menos 8 caracteres; las contraseñas se almacenan con hash Argon2id y nunca en texto claro.
+- Carteras independientes por usuario, con su estrategia (por ejemplo, largo plazo, dividendos o fondos de acumulación).
+- Registro de compras y ventas, precio medio ponderado de compra, posiciones abiertas y validación de unidades disponibles al vender.
+- Resumen consolidado, composición por ticker o estrategia, evolución histórica estimada de una cartera e historial filtrable de movimientos y dividendos.
+- Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos para evitar consultas repetidas. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
+
+Introduce precios de compra y dividendos en EUR. Los precios dependen de la disponibilidad de Yahoo Finance, pueden tener retraso o no estar disponibles para ciertos símbolos, y las consultas pueden limitarse temporalmente. El valor de cartera suma las posiciones abiertas a precio de mercado; no incluye efectivo ni impuestos. La serie histórica es una estimación con precios de cierre ajustados y operaciones registradas, no un extracto contable.
+
+## Configuración
+
+| Variable | Descripción |
+| --- | --- |
+| `DATABASE_URL` | URL SQLAlchemy. Docker Compose la construye a partir de las variables PostgreSQL. |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Base de datos y usuario PostgreSQL. |
+| `POSTGRES_PORT` | Puerto de PostgreSQL publicado solo en localhost (por defecto `5432`). |
+| `SESSION_SECRET` | Secreto para firmar las cookies de sesión. Debe ser largo, aleatorio y privado. |
+| `COOKIE_SECURE` | Activa cookies HTTPS-only. Usa `true` en despliegues HTTPS. |
+| `APP_PORT` | Puerto local publicado por Docker Compose (por defecto `8000`). |
+
+El esquema de base de datos se crea automáticamente al arrancar. Para evolucionar el esquema en despliegues existentes, añade migraciones antes de cambiar modelos. Antes de desplegar detrás de HTTPS, configura `COOKIE_SECURE=true` y usa un proxy inverso que termine TLS.

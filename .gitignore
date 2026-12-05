@@ -1,0 +1,40 @@
+# Local environment files; keep the example template versioned.
+.env
+.env.*
+!.env.example
+*.env
+
+# Credential and secret files.
+secrets/
+**/secrets/
+secrets.json
+secrets.yaml
+secrets.yml
+credentials.json
+service-account*.json
+.netrc
+.pypirc
+.npmrc
+.aws/credentials
+.ssh/
+id_rsa
+id_ed25519
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+*.secret
+*.token
+
+# Local data and logs that could contain private information.
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.log
+
+# Python-generated files.
+__pycache__/
+*.py[cod]

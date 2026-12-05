@@ -1,27 +1,38 @@
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine, func, select
+from pydantic import ValidationError
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+from yfinance.exceptions import YFRateLimitError
 
 from app.main import (
     Asset,
     Base,
     Dividend,
+    MarketAssetName,
     MarketPriceHistory,
     MarketQuote,
     Portfolio,
     Transaction,
+    TransactionInput,
     User,
     calculate_positions,
+    current_asset_name,
+    create_transaction,
     delete_portfolio,
     delete_position,
+    ensure_transaction_bank_column,
+    market_asset_names,
+    list_transactions,
     open_tickers_for_portfolio,
     portfolio_payload,
+    portfolio_history_data,
+    resolve_asset_names,
     resolve_market_history,
     resolve_market_quotes,
 )
@@ -38,7 +49,231 @@ def trade(portfolio_id: int, side: str, quantity: str, price: str, day: int) -> 
     )
 
 
+class AssetNameTests(unittest.TestCase):
+    def test_yahoo_long_name_is_cached_by_ticker(self):
+        with patch("app.main._asset_name_cache", {}):
+            with patch("app.main.yf.Ticker") as ticker_factory:
+                ticker_factory.return_value.get_info.return_value = {
+                    "longName": "Iberdrola, S.A.",
+                    "shortName": "Iberdrola",
+                }
+
+                self.assertEqual(current_asset_name("IBE.MC"), "Iberdrola, S.A.")
+                self.assertEqual(current_asset_name("IBE.MC"), "Iberdrola, S.A.")
+
+                ticker_factory.assert_called_once_with("IBE.MC")
+                ticker_factory.return_value.get_info.assert_called_once_with()
+
+    def test_yahoo_short_name_is_used_when_long_name_is_missing(self):
+        with patch("app.main._asset_name_cache", {}):
+            with patch("app.main.yf.Ticker") as ticker_factory:
+                ticker_factory.return_value.get_info.return_value = {
+                    "shortName": "Iberdrola",
+                }
+
+                self.assertEqual(current_asset_name("IBE.MC"), "Iberdrola")
+
+    def test_yahoo_rate_limit_pauses_name_requests(self):
+        with patch("app.main._asset_name_cache", {}):
+            with patch("app.main._asset_name_retry_after", 0.0):
+                with patch("app.main.yf.Ticker", side_effect=YFRateLimitError):
+                    self.assertIsNone(current_asset_name("IBE.MC"))
+                with patch("app.main.yf.Ticker") as ticker_factory:
+                    self.assertIsNone(current_asset_name("SAN.MC"))
+                    ticker_factory.assert_not_called()
+
+    def test_resolved_names_omit_unavailable_tickers(self):
+        names = {"IBE.MC": "Iberdrola, S.A.", "UNKNOWN": None}
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            with patch("app.main.current_asset_name", side_effect=names.get):
+                self.assertEqual(
+                    resolve_asset_names(["UNKNOWN", "IBE.MC", "IBE.MC"], db),
+                    {"IBE.MC": "Iberdrola, S.A."},
+                )
+            saved_name = db.get(MarketAssetName, "IBE.MC")
+            self.assertEqual(saved_name.name, "Iberdrola, S.A.")
+            with patch("app.main.current_asset_name", side_effect=AssertionError):
+                self.assertEqual(
+                    resolve_asset_names(["IBE.MC"], db),
+                    {"IBE.MC": "Iberdrola, S.A."},
+                )
+            saved_name.updated_at = datetime.now(timezone.utc) - timedelta(days=2)
+            db.flush()
+            with patch("app.main.current_asset_name", return_value=None):
+                self.assertEqual(
+                    resolve_asset_names(["IBE.MC"], db),
+                    {"IBE.MC": "Iberdrola, S.A."},
+                )
+        engine.dispose()
+
+    def test_asset_names_endpoint_only_resolves_the_current_users_assets(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            other_user = User(email="other@example.com", password_hash="unused")
+            db.add_all([owner, other_user])
+            db.commit()
+            owner_portfolio = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            other_portfolio = Portfolio(user_id=other_user.id, name="Otra", strategy="Otra")
+            db.add_all([owner_portfolio, other_portfolio])
+            db.commit()
+            db.add_all([
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=owner_portfolio.id,
+                    ticker="IBE.MC",
+                    side="BUY",
+                    quantity=Decimal("1"),
+                    price=Decimal("100"),
+                    traded_at=date(2026, 1, 1),
+                ),
+                Transaction(
+                    user_id=other_user.id,
+                    portfolio_id=other_portfolio.id,
+                    ticker="NVDA",
+                    side="BUY",
+                    quantity=Decimal("1"),
+                    price=Decimal("100"),
+                    traded_at=date(2026, 1, 1),
+                ),
+                Dividend(
+                    user_id=owner.id,
+                    portfolio_id=owner_portfolio.id,
+                    ticker="SAN.MC",
+                    amount=Decimal("5"),
+                    paid_at=date(2026, 2, 1),
+                ),
+            ])
+            db.commit()
+            names = {
+                "IBE.MC": "Iberdrola, S.A.",
+                "SAN.MC": "Banco Santander, S.A.",
+            }
+            with patch("app.main._asset_name_retry_after", 0.0):
+                with patch("app.main.resolve_asset_names", return_value=names) as resolve:
+                    payload = market_asset_names(owner, db)
+
+            self.assertEqual(payload["names"]["IBE.MC"], "Iberdrola, S.A.")
+            self.assertEqual(payload["unavailable_tickers"], [])
+            self.assertEqual(payload["retry_after_seconds"], 0)
+            resolve.assert_called_once_with(["IBE.MC", "SAN.MC"], db)
+        engine.dispose()
+
+
 class PositionAccountingTests(unittest.TestCase):
+    def test_transaction_bank_is_validated_persisted_and_returned(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            portfolio = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            db.add(portfolio)
+            db.commit()
+            movement = TransactionInput(
+                portfolio_id=portfolio.id,
+                ticker="ACME",
+                side="BUY",
+                asset_type="accion",
+                bank="ING",
+                quantity=Decimal("2"),
+                price=Decimal("100"),
+                traded_at=date.today(),
+            )
+
+            create_transaction(movement, owner, db)
+
+            self.assertEqual(list_transactions(owner, db)[0]["bank"], "ING")
+            with self.assertRaises(ValidationError):
+                TransactionInput(
+                    portfolio_id=portfolio.id,
+                    ticker="BETA",
+                    side="BUY",
+                    asset_type="accion",
+                    bank="Unknown",
+                    quantity=Decimal("1"),
+                    price=Decimal("10"),
+                    traded_at=date.today(),
+                )
+        engine.dispose()
+
+    def test_global_history_combines_matching_tickers_across_portfolios(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        first_day = date.today() - timedelta(days=2)
+        second_day = first_day + timedelta(days=1)
+        transactions = [
+            Transaction(
+                portfolio_id=1,
+                ticker="ACME",
+                side="BUY",
+                quantity=Decimal("2"),
+                price=Decimal("10"),
+                traded_at=first_day,
+            ),
+            Transaction(
+                portfolio_id=2,
+                ticker="ACME",
+                side="BUY",
+                quantity=Decimal("3"),
+                price=Decimal("11"),
+                traded_at=first_day,
+            ),
+        ]
+        with Session(engine) as db:
+            with patch(
+                "app.main.resolve_market_history",
+                return_value=({first_day: 10.0, second_day: 12.0}, False),
+            ):
+                history = portfolio_history_data(transactions, 30, db)
+
+        self.assertEqual(
+            history["points"],
+            [
+                {"date": first_day.isoformat(), "value": 50.0},
+                {"date": second_day.isoformat(), "value": 60.0},
+            ],
+        )
+        engine.dispose()
+
+    def test_existing_transactions_get_an_idempotent_bank_column_migration(self):
+        engine = create_engine("sqlite://")
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE transactions (id INTEGER PRIMARY KEY, ticker TEXT)"))
+            connection.execute(text("INSERT INTO transactions (id, ticker) VALUES (1, 'ACME')"))
+            ensure_transaction_bank_column(connection)
+            ensure_transaction_bank_column(connection)
+
+            self.assertEqual(
+                connection.execute(text("SELECT bank FROM transactions WHERE id = 1")).scalar_one(),
+                "",
+            )
+            self.assertEqual(
+                connection.execute(text("SELECT ticker FROM transactions WHERE id = 1")).scalar_one(),
+                "ACME",
+            )
+        engine.dispose()
+
     def test_multiple_buys_use_weighted_average_cost(self):
         positions = calculate_positions([
             trade(1, "BUY", "3", "100", 1),

@@ -12,13 +12,27 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint, create_engine, delete, select
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    UniqueConstraint,
+    create_engine,
+    delete,
+    inspect,
+    select,
+    text,
+)
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
@@ -93,6 +107,16 @@ class MarketQuote(Base):
     )
 
 
+class MarketAssetName(Base):
+    __tablename__ = "market_asset_names"
+
+    ticker: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class MarketPriceHistory(Base):
     __tablename__ = "market_price_history"
 
@@ -112,6 +136,7 @@ class Transaction(Base):
     portfolio_id: Mapped[int] = mapped_column(ForeignKey("portfolios.id", ondelete="CASCADE"), index=True)
     ticker: Mapped[str] = mapped_column(String(20), index=True)
     side: Mapped[str] = mapped_column(String(4))
+    bank: Mapped[str] = mapped_column(String(50), default="", server_default=text("''"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     price: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     traded_at: Mapped[date] = mapped_column(Date)
@@ -167,6 +192,18 @@ class TransactionInput(BaseModel):
     ticker: str = Field(min_length=1, max_length=20)
     side: Literal["BUY", "SELL"]
     asset_type: Literal["accion", "etf", "fondo", "alternativo"]
+    bank: Literal[
+        "ING",
+        "MyInvestor",
+        "DEGIRO",
+        "Interactive Brokers",
+        "BBVA",
+        "Kutxabank",
+        "Trade Republic",
+        "Cobas",
+        "Revolut",
+        "Indexa Capital",
+    ]
     quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     price: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     traded_at: date
@@ -260,11 +297,99 @@ def open_tickers_for_portfolio(transactions: list[Transaction], portfolio_id: in
 _quote_cache: dict[str, tuple[float, float | None]] = {}
 _quote_lock = threading.Lock()
 QUOTE_CACHE_SECONDS = 300
+_asset_name_cache: dict[str, tuple[float, str | None]] = {}
+_asset_name_lock = threading.Lock()
+_asset_name_fetch_lock = threading.Lock()
+ASSET_NAME_CACHE_SECONDS = 86400
+ASSET_NAME_EMPTY_CACHE_SECONDS = 300
+ASSET_NAME_RATE_LIMIT_COOLDOWN_SECONDS = 900
+_asset_name_retry_after = 0.0
 _history_cache: dict[
     tuple[str, str], tuple[float, dict[date, float], bool]
 ] = {}
 HISTORY_CACHE_SECONDS = 1800
 HISTORY_EMPTY_CACHE_SECONDS = 300
+
+
+def current_asset_name(ticker: str) -> str | None:
+    global _asset_name_retry_after
+    with _asset_name_fetch_lock:
+        now = time.monotonic()
+        with _asset_name_lock:
+            cached = _asset_name_cache.get(ticker)
+            cache_ttl = (
+                ASSET_NAME_CACHE_SECONDS if cached and cached[1]
+                else ASSET_NAME_EMPTY_CACHE_SECONDS
+            )
+            if cached and now - cached[0] < cache_ttl:
+                return cached[1]
+            if now < _asset_name_retry_after:
+                return None
+
+        try:
+            info = yf.Ticker(ticker).get_info()
+            name = None
+            if isinstance(info, dict):
+                name = info.get("longName") or info.get("shortName")
+            name = name.strip() if isinstance(name, str) and name.strip() else None
+            if name is None:
+                logger.warning("Yahoo Finance no devolvió un nombre para %s", ticker)
+        except YFRateLimitError:
+            with _asset_name_lock:
+                _asset_name_retry_after = max(
+                    _asset_name_retry_after,
+                    time.monotonic() + ASSET_NAME_RATE_LIMIT_COOLDOWN_SECONDS,
+                )
+            logger.warning(
+                "Yahoo Finance limitó las consultas de nombres; se reintentará más tarde"
+            )
+            name = None
+        except Exception as error:
+            logger.warning("No se pudo obtener el nombre de %s: %s", ticker, error)
+            name = None
+
+        with _asset_name_lock:
+            _asset_name_cache[ticker] = (time.monotonic(), name)
+        return name
+
+
+def resolve_asset_names(tickers: list[str], db: Session) -> dict[str, str]:
+    unique_tickers = sorted(set(tickers))
+    if not unique_tickers:
+        return {}
+    saved_names = {
+        item.ticker: item
+        for item in db.scalars(
+            select(MarketAssetName).where(MarketAssetName.ticker.in_(unique_tickers))
+        )
+    }
+    resolved_names = {}
+    now = datetime.now(timezone.utc)
+    for ticker in unique_tickers:
+        saved = saved_names.get(ticker)
+        if saved is not None:
+            updated_at = saved.updated_at
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+            if now - updated_at < timedelta(seconds=ASSET_NAME_CACHE_SECONDS):
+                resolved_names[ticker] = saved.name
+                continue
+
+        name = current_asset_name(ticker)
+        if name is not None:
+            if saved is None:
+                saved = MarketAssetName(ticker=ticker, name=name, updated_at=now)
+                db.add(saved)
+                saved_names[ticker] = saved
+            else:
+                saved.name = name
+                saved.updated_at = now
+            resolved_names[ticker] = name
+        elif saved is not None:
+            resolved_names[ticker] = saved.name
+
+    db.flush()
+    return resolved_names
 
 
 def history_in_euros(ticker: str, period: str) -> dict[date, float]:
@@ -500,9 +625,21 @@ def portfolio_payload(
     }
 
 
+def ensure_transaction_bank_column(connection: Connection) -> None:
+    transaction_columns = {
+        column["name"] for column in inspect(connection).get_columns("transactions")
+    }
+    if "bank" not in transaction_columns:
+        connection.execute(
+            text("ALTER TABLE transactions ADD COLUMN bank VARCHAR(50) NOT NULL DEFAULT ''")
+        )
+
+
 @app.on_event("startup")
 def create_tables() -> None:
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        ensure_transaction_bank_column(connection)
     with SessionLocal() as db:
         known_assets = set(db.execute(select(Asset.user_id, Asset.ticker)).all())
         old_tickers = db.execute(
@@ -607,6 +744,31 @@ def overview(user: User = Depends(require_user), db: Session = Depends(get_db)):
         "asset_catalog": [{"ticker": ticker, "asset_type": asset_type} for ticker, asset_type in sorted(asset_types.items())],
         "quotes_unavailable": [ticker for ticker, quote in quotes.items() if quote is None],
         "quotes_stale": stale_tickers,
+    }
+
+
+@app.get("/api/asset-names")
+def market_asset_names(
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    tickers = set(db.scalars(
+        select(Transaction.ticker).where(Transaction.user_id == user.id)
+    ))
+    tickers.update(db.scalars(
+        select(Dividend.ticker).where(Dividend.user_id == user.id)
+    ))
+    names = resolve_asset_names(sorted(tickers), db)
+    db.commit()
+    with _asset_name_lock:
+        retry_after_seconds = max(
+            0,
+            int(_asset_name_retry_after - time.monotonic()),
+        )
+    return {
+        "names": names,
+        "unavailable_tickers": sorted(tickers - names.keys()),
+        "retry_after_seconds": retry_after_seconds,
     }
 
 
@@ -717,6 +879,7 @@ def list_transactions(user: User = Depends(require_user), db: Session = Depends(
             "portfolio": portfolios[item.portfolio_id],
             "ticker": item.ticker,
             "side": item.side,
+            "bank": item.bank,
             "quantity": float(item.quantity),
             "price": float(item.price),
             "total": float(item.quantity * item.price),
@@ -752,6 +915,7 @@ def create_transaction(
         portfolio_id=data.portfolio_id,
         ticker=data.ticker,
         side=data.side,
+        bank=data.bank,
         quantity=data.quantity,
         price=data.price,
         traded_at=data.traded_at,
@@ -812,15 +976,11 @@ def create_dividend(
     return {"id": dividend.id}
 
 
-@app.get("/api/portfolios/{portfolio_id}/history")
-def portfolio_history(
-    portfolio_id: int,
-    days: Annotated[int, Query(ge=30, le=365)] = 90,
-    user: User = Depends(require_user),
-    db: Session = Depends(get_db),
+def portfolio_history_data(
+    transactions: list[Transaction],
+    days: int,
+    db: Session,
 ):
-    owned_portfolio(db, user.id, portfolio_id)
-    transactions = user_transactions(db, user.id, portfolio_id)
     tickers = sorted({item.ticker for item in transactions})
     if not tickers:
         return {"points": []}
@@ -865,3 +1025,25 @@ def portfolio_history(
         "stale_tickers": stale_tickers,
         "unavailable_tickers": unavailable_tickers,
     }
+
+
+@app.get("/api/history")
+def total_portfolio_history(
+    days: Annotated[int, Query(ge=30, le=365)] = 90,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    transactions = user_transactions(db, user.id)
+    return portfolio_history_data(transactions, days, db)
+
+
+@app.get("/api/portfolios/{portfolio_id}/history")
+def portfolio_history(
+    portfolio_id: int,
+    days: Annotated[int, Query(ge=30, le=365)] = 90,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    owned_portfolio(db, user.id, portfolio_id)
+    transactions = user_transactions(db, user.id, portfolio_id)
+    return portfolio_history_data(transactions, days, db)

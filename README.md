@@ -89,7 +89,7 @@ Las tablas principales son `users`, `portfolios`, `transactions` y `dividends`. 
 ```sql
 SELECT id, email, created_at FROM users;
 SELECT id, user_id, name, strategy, currency FROM portfolios;
-SELECT user_id, portfolio_id, ticker, side, quantity, price, traded_at
+SELECT user_id, portfolio_id, ticker, side, bank, quantity, price, traded_at
 FROM transactions
 ORDER BY traded_at DESC;
 SELECT user_id, portfolio_id, ticker, amount, paid_at, notes
@@ -108,18 +108,21 @@ Sal de la consola con `\q`. Las contraseñas de los usuarios se guardan como has
 - Eliminación de carteras con confirmación; al borrarlas también se eliminan sus movimientos y dividendos asociados.
 - Eliminación de posiciones por cartera con confirmación; borra sus movimientos y dividendos, sin afectar a otras carteras.
 - Registro de compras y ventas, con clasificación de cada ticker como acción, ETF, fondo o alternativo, precio medio ponderado de compra, posiciones abiertas y validación de unidades disponibles al vender.
+- Cada movimiento registra uno de estos bancos: ING, MyInvestor, DEGIRO, Interactive Brokers, BBVA, Kutxabank, Trade Republic, Cobas, Revolut o Indexa Capital.
 - Los dividendos solo se pueden registrar para un ticker con una posición abierta en la cartera elegida.
 - La página de movimientos incluye filtros por ticker, cartera y tipo de operación, una línea temporal y un calendario mensual navegable con los detalles de cada día.
 - La página de dividendos incluye una línea temporal agrupada por fecha, un calendario mensual navegable con los importes y detalles de cada cobro, y filtros compartidos por ticker y cartera.
-- Al seleccionar una cartera en el lateral, el resumen, los movimientos y los dividendos quedan limitados a ella; el encabezado permite volver a la vista conjunta.
+- El botón global «Resumen» muestra siempre todas las carteras; el submenú de cada cartera tiene accesos separados a su resumen y a sus posiciones. Al seleccionar una cartera, sus movimientos y dividendos quedan limitados a ella.
 - Resumen con gráficos simultáneos por tipo de activo y ticker; en la vista global también muestra la distribución por tipo de cartera. Al seleccionar una cartera, los gráficos se limitan a ella. Incluye evolución histórica estimada e historial filtrable de movimientos y dividendos.
-- Indicador de carga durante la comprobación de sesión y mientras se consultan los datos del resumen, movimientos, dividendos e histórico de la cartera seleccionada.
-- La vista de posiciones muestra precio medio, precio/valor actual y revalorización por posición, además del desglose de cada compra y las unidades que siguen abiertas tras las ventas.
+- Indicador de carga durante la comprobación de sesión y mientras se consultan los datos del resumen, movimientos, dividendos e histórico de cartera.
+- El resumen global incluye la evolución histórica estimada del patrimonio sumando las carteras del usuario; el resumen de cada cartera muestra su evolución individual.
+- La vista de posiciones permite ordenar por nombre, valor actual y revalorización en euros o porcentaje. Muestra precio medio, precio/valor actual y revalorización por posición, además del desglose de cada compra, su banco y las unidades que siguen abiertas tras las ventas.
+- Los nombres de los activos se consultan en Yahoo Finance y se muestran junto a sus tickers en los gráficos, las posiciones, los movimientos y los dividendos. Se guardan en PostgreSQL para conservarlos si Yahoo Finance falla; si nunca se pudo obtener el nombre, se conserva el ticker y se indica que no está disponible.
 - Los donuts permiten alternar entre importes y porcentajes; el tema oscuro puede activarse desde la página y se recuerda en el navegador.
 - Línea temporal de movimientos con intervalos predefinidos o personalizados y detalle emergente al pasar el cursor.
 - Detalle de cartera con el coste de las posiciones abiertas, su precio y valor de mercado actuales, y la rentabilidad no realizada estimada.
 - Vista de posiciones por cartera, con coste medio, precio/valor actual y revalorización para cada posición; el historial desplegable desglosa estos datos por compra y muestra las unidades abiertas atribuidas a cada compra.
-- Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos y la última cotización válida y los precios históricos diarios se conservan en PostgreSQL para usarlos si Yahoo Finance no responde. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
+- Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos y la última cotización válida y los precios históricos diarios se conservan en PostgreSQL para usarlos si Yahoo Finance no responde. Los nombres de los activos se guardan en PostgreSQL y se actualizan como máximo una vez al día; si Yahoo Finance limita las consultas, se conservan los nombres guardados y se pausa la consulta durante quince minutos. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
 
 Introduce precios de compra y dividendos en EUR. Los precios dependen de la disponibilidad de Yahoo Finance, pueden tener retraso o no estar disponibles para ciertos símbolos, y las consultas pueden limitarse temporalmente. El valor de cartera suma las posiciones abiertas a precio de mercado; no incluye efectivo ni impuestos. La serie histórica es una estimación con precios de cierre ajustados y operaciones registradas, no un extracto contable.
 
@@ -136,4 +139,4 @@ El dinero invertido en el detalle de una cartera es la cantidad que aún mantien
 | `COOKIE_SECURE` | Activa cookies HTTPS-only. Usa `true` en despliegues HTTPS. |
 | `APP_PORT` | Puerto local publicado por Docker Compose (por defecto `8000`). |
 
-El esquema de base de datos se crea automáticamente al arrancar. Para evolucionar el esquema en despliegues existentes, añade migraciones antes de cambiar modelos. Antes de desplegar detrás de HTTPS, configura `COOKIE_SECURE=true` y usa un proxy inverso que termine TLS.
+El esquema de base de datos se crea automáticamente al arrancar. Al iniciar, también se añade de forma idempotente la columna `transactions.bank` en bases de datos existentes, conservando las operaciones previas con el valor vacío. Antes de desplegar detrás de HTTPS, configura `COOKIE_SECURE=true` y usa un proxy inverso que termine TLS.

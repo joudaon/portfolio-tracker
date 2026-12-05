@@ -33,6 +33,7 @@ from app.main import (
     market_asset_names,
     me,
     list_transactions,
+    overview,
     open_tickers_for_portfolio,
     portfolio_payload,
     portfolio_history,
@@ -59,10 +60,33 @@ def trade(portfolio_id: int, side: str, quantity: str, price: str, day: int) -> 
     )
 
 
+class OverviewTests(unittest.TestCase):
+    def test_overview_with_no_positions_returns_empty_aggregates(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            with patch("app.main.resolve_market_quotes", return_value=({}, [])):
+                payload = overview(owner, db)
+
+        self.assertEqual(payload["total_value"], 0)
+        self.assertEqual(payload["portfolios"], [])
+        self.assertEqual(payload["assets"], [])
+        self.assertEqual(payload["asset_types"], [])
+        self.assertEqual(payload["strategies"], [])
+        engine.dispose()
+
+
 class AssetNameTests(unittest.TestCase):
     def test_yahoo_long_name_is_cached_by_ticker(self):
-        with patch("app.main._asset_name_cache", {}):
-            with patch("app.main.yf.Ticker") as ticker_factory:
+        with patch("app.services.market_data._asset_name_cache", {}):
+            with patch("app.services.market_data.yf.Ticker") as ticker_factory:
                 ticker_factory.return_value.get_info.return_value = {
                     "longName": "Iberdrola, S.A.",
                     "shortName": "Iberdrola",
@@ -75,8 +99,8 @@ class AssetNameTests(unittest.TestCase):
                 ticker_factory.return_value.get_info.assert_called_once_with()
 
     def test_yahoo_short_name_is_used_when_long_name_is_missing(self):
-        with patch("app.main._asset_name_cache", {}):
-            with patch("app.main.yf.Ticker") as ticker_factory:
+        with patch("app.services.market_data._asset_name_cache", {}):
+            with patch("app.services.market_data.yf.Ticker") as ticker_factory:
                 ticker_factory.return_value.get_info.return_value = {
                     "shortName": "Iberdrola",
                 }
@@ -84,11 +108,11 @@ class AssetNameTests(unittest.TestCase):
                 self.assertEqual(current_asset_name("IBE.MC"), "Iberdrola")
 
     def test_yahoo_rate_limit_pauses_name_requests(self):
-        with patch("app.main._asset_name_cache", {}):
-            with patch("app.main._asset_name_retry_after", 0.0):
-                with patch("app.main.yf.Ticker", side_effect=YFRateLimitError):
+        with patch("app.services.market_data._asset_name_cache", {}):
+            with patch("app.services.market_data._asset_name_retry_after", 0.0):
+                with patch("app.services.market_data.yf.Ticker", side_effect=YFRateLimitError):
                     self.assertIsNone(current_asset_name("IBE.MC"))
-                with patch("app.main.yf.Ticker") as ticker_factory:
+                with patch("app.services.market_data.yf.Ticker") as ticker_factory:
                     self.assertIsNone(current_asset_name("SAN.MC"))
                     ticker_factory.assert_not_called()
 
@@ -101,21 +125,21 @@ class AssetNameTests(unittest.TestCase):
         )
         Base.metadata.create_all(engine)
         with Session(engine) as db:
-            with patch("app.main.current_asset_name", side_effect=names.get):
+            with patch("app.services.market_data.current_asset_name", side_effect=names.get):
                 self.assertEqual(
                     resolve_asset_names(["UNKNOWN", "IBE.MC", "IBE.MC"], db),
                     {"IBE.MC": "Iberdrola, S.A."},
                 )
             saved_name = db.get(MarketAssetName, "IBE.MC")
             self.assertEqual(saved_name.name, "Iberdrola, S.A.")
-            with patch("app.main.current_asset_name", side_effect=AssertionError):
+            with patch("app.services.market_data.current_asset_name", side_effect=AssertionError):
                 self.assertEqual(
                     resolve_asset_names(["IBE.MC"], db),
                     {"IBE.MC": "Iberdrola, S.A."},
                 )
             saved_name.updated_at = datetime.now(timezone.utc) - timedelta(days=2)
             db.flush()
-            with patch("app.main.current_asset_name", return_value=None):
+            with patch("app.services.market_data.current_asset_name", return_value=None):
                 self.assertEqual(
                     resolve_asset_names(["IBE.MC"], db),
                     {"IBE.MC": "Iberdrola, S.A."},
@@ -170,7 +194,7 @@ class AssetNameTests(unittest.TestCase):
                 "IBE.MC": "Iberdrola, S.A.",
                 "SAN.MC": "Banco Santander, S.A.",
             }
-            with patch("app.main._asset_name_retry_after", 0.0):
+            with patch("app.services.market_data._asset_name_retry_after", 0.0):
                 with patch("app.main.resolve_asset_names", return_value=names) as resolve:
                     payload = market_asset_names(owner, db)
 
@@ -330,7 +354,7 @@ class PositionAccountingTests(unittest.TestCase):
         ]
         with Session(engine) as db:
             with patch(
-                "app.main.resolve_market_history",
+                "app.services.history.resolve_market_history",
                 return_value=({first_day: 10.0, second_day: 12.0}, False),
             ):
                 history = portfolio_history_data(transactions, 30, db)
@@ -401,7 +425,7 @@ class PositionAccountingTests(unittest.TestCase):
             def resolve_history(ticker, period, start, end, session):
                 return price_history[ticker], False
 
-            with patch("app.main.resolve_market_history", side_effect=resolve_history):
+            with patch("app.services.history.resolve_market_history", side_effect=resolve_history):
                 by_portfolio = total_portfolio_history(
                     "custom", "portfolio", first_day, second_day, owner, db
                 )
@@ -486,7 +510,7 @@ class PositionAccountingTests(unittest.TestCase):
                 intervals.append((period, start, end))
                 return prices[ticker], False
 
-            with patch("app.main.resolve_market_history", side_effect=resolve_history):
+            with patch("app.services.history.resolve_market_history", side_effect=resolve_history):
                 history = portfolio_history(
                     selected.id,
                     "custom",
@@ -564,7 +588,7 @@ class PositionAccountingTests(unittest.TestCase):
                 intervals.append((period, start, end))
                 return {end: 10.0}, False
 
-            with patch("app.main.resolve_market_history", side_effect=resolve_history):
+            with patch("app.services.history.resolve_market_history", side_effect=resolve_history):
                 ytd = total_portfolio_history("ytd", "total", None, None, owner, db)
                 all_time = total_portfolio_history("all", "total", None, None, owner, db)
                 three_months = total_portfolio_history(
@@ -732,13 +756,13 @@ class PositionAccountingTests(unittest.TestCase):
         )
         Base.metadata.create_all(engine)
         with Session(engine) as db:
-            with patch("app.main.current_quote", return_value=123.45):
+            with patch("app.services.market_data.current_quote", return_value=123.45):
                 quotes, stale = resolve_market_quotes(["ACME"], db)
             db.commit()
             self.assertEqual(quotes, {"ACME": 123.45})
             self.assertEqual(stale, [])
 
-            with patch("app.main.current_quote", return_value=None):
+            with patch("app.services.market_data.current_quote", return_value=None):
                 quotes, stale = resolve_market_quotes(["ACME"], db)
 
             self.assertEqual(quotes, {"ACME": 123.45})
@@ -759,7 +783,7 @@ class PositionAccountingTests(unittest.TestCase):
             start + timedelta(days=5): 103.5,
         }
         with Session(engine) as db:
-            with patch("app.main.history_in_euros", return_value=fetched):
+            with patch("app.services.market_data.history_in_euros", return_value=fetched):
                 prices, stale = resolve_market_history("ACME", "30d", start, end, db)
             db.commit()
             self.assertEqual(prices, fetched)
@@ -768,8 +792,8 @@ class PositionAccountingTests(unittest.TestCase):
                 db.scalar(select(func.count()).select_from(MarketPriceHistory)), 2
             )
 
-            with patch("app.main._history_cache", {}):
-                with patch("app.main.history_in_euros", side_effect=RuntimeError("provider unavailable")):
+            with patch("app.services.market_data._history_cache", {}):
+                with patch("app.services.market_data.history_in_euros", side_effect=RuntimeError("provider unavailable")):
                     prices, stale = resolve_market_history("ACME", "30d", start, end, db)
 
             self.assertEqual(prices, fetched)

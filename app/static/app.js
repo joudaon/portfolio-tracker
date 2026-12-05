@@ -43,6 +43,8 @@ let portfolioHistoryPromise = Promise.resolve();
 let globalHistoryPromise = Promise.resolve();
 let globalHistoryRequestId = 0;
 let toastTimer;
+let confirmationResolver = null;
+let confirmationTrigger = null;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -193,6 +195,30 @@ function openAuth(mode) {
 function closeModals() {
   $("#auth-modal").classList.add("hidden");
   $("#form-modal").classList.add("hidden");
+  if (confirmationResolver) settleConfirmation(false);
+  else $("#confirm-modal").classList.add("hidden");
+}
+
+function requestConfirmation(title, description, confirmLabel = "Eliminar") {
+  $("#confirm-title").textContent = title;
+  $("#confirm-description").textContent = description;
+  $("#confirm-accept").innerHTML = `${uiIcon("trash", 14, "leading-icon")}${esc(confirmLabel)}`;
+  confirmationTrigger = document.activeElement;
+  $("#confirm-modal").classList.remove("hidden");
+  return new Promise((resolve) => {
+    confirmationResolver = resolve;
+    $("#confirm-cancel").focus();
+  });
+}
+
+function settleConfirmation(confirmed) {
+  const resolve = confirmationResolver;
+  const trigger = confirmationTrigger;
+  confirmationResolver = null;
+  confirmationTrigger = null;
+  $("#confirm-modal").classList.add("hidden");
+  if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+  if (resolve) resolve(confirmed);
 }
 
 async function enterApp(email) {
@@ -603,6 +629,10 @@ function renderPositions(focusTicker = "") {
   $("#positions-list").innerHTML = sortedPositions.map((position) => {
     const assetType = assetTypeNames[position.asset_type] || "Acción";
     const purchases = openPurchaseLots(portfolio.id, position.ticker);
+    const positionDividends = dividends
+      .filter((item) => item.portfolio_id === portfolio.id && item.ticker === position.ticker)
+      .sort((left, right) => right.paid_at.localeCompare(left.paid_at) || right.id - left.id);
+    const dividendTotal = positionDividends.reduce((sum, item) => sum + Number(item.amount), 0);
     const positionGain = position.market_value == null
       ? null
       : position.market_value - position.quantity * position.average_cost;
@@ -646,6 +676,10 @@ function renderPositions(focusTicker = "") {
         <div class="position-purchases-heading"><b>Compras registradas</b><span>${purchases.length}</span><button class="position-delete-link" type="button" data-delete-position="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Eliminar posición</button></div>
         ${purchases.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>BANCO</th><th>UNIDADES COMPRADAS</th><th>UNIDADES ACTUALES</th><th>PRECIO DE COMPRA</th><th>PRECIO ACTUAL</th><th>VALOR ACTUAL</th><th>REVALORIZACIÓN</th><th>ACCIONES</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>` : `<div class="position-purchases-empty">No hay compras registradas para este activo.</div>`}
       </div>
+      <section class="position-dividend-history" aria-label="Dividendos recibidos de ${esc(position.ticker)}">
+        <div class="position-purchases-heading"><b>Dividendos recibidos</b><span>${positionDividends.length} ${positionDividends.length === 1 ? "pago" : "pagos"} · ${money(dividendTotal)}</span></div>
+        ${positionDividends.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA DE COBRO</th><th>IMPORTE</th><th>NOTAS</th></tr></thead><tbody>${positionDividends.map((item) => `<tr><td>${formatDate(item.paid_at)}</td><td>${money(item.amount)}</td><td>${esc(item.notes || "—")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="position-purchases-empty">No hay dividendos registrados para este activo.</div>`}
+      </section>
     </details>`;
   }).join("");
 }
@@ -1651,6 +1685,24 @@ $("#composition-mode-toggle").addEventListener("click", (event) => {
 $("#auth-switch").addEventListener("click", () => setAuthMode(authMode === "signup" ? "login" : "signup"));
 $("#auth-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModals(); });
 $("#form-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModals(); });
+$("#confirm-modal").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) settleConfirmation(false);
+});
+$("#confirm-modal").addEventListener("keydown", (event) => {
+  if (event.key !== "Tab") return;
+  const controls = [...$("#confirm-modal").querySelectorAll("button:not(:disabled)")];
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+$("#confirm-cancel").addEventListener("click", () => settleConfirmation(false));
+$("#confirm-accept").addEventListener("click", () => settleConfirmation(true));
 $$(".side-link").forEach((button) => button.addEventListener("click", () => {
   if (button.dataset.page === "transactions") {
     if (selectedPortfolioId) selectPortfolioScope(null);
@@ -1682,8 +1734,10 @@ $("#empty-create-portfolio").addEventListener("click", () => openDataForm("portf
 $("#delete-portfolio").addEventListener("click", async () => {
   const portfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
   if (!portfolio) return;
-  const confirmed = window.confirm(
-    `¿Eliminar la cartera "${portfolio.name}"? También se borrarán permanentemente sus movimientos y dividendos.`
+  const confirmed = await requestConfirmation(
+    "¿Eliminar esta cartera?",
+    `Se borrarán permanentemente "${portfolio.name}", sus movimientos, dividendos y posiciones.`,
+    "Eliminar cartera"
   );
   if (!confirmed) return;
   try {
@@ -1700,8 +1754,10 @@ $("#delete-portfolio").addEventListener("click", async () => {
 async function deletePosition(portfolioId, ticker) {
   const portfolio = overviewData.portfolios.find((item) => item.id === portfolioId);
   if (!portfolio) return;
-  const confirmed = window.confirm(
-    `¿Eliminar la posición de ${ticker} en "${portfolio.name}"? Se borrarán permanentemente todas sus compras, ventas y dividendos de esta cartera.`
+  const confirmed = await requestConfirmation(
+    "¿Eliminar esta posición?",
+    `Se borrarán permanentemente ${ticker}, todas sus compras, ventas y dividendos de "${portfolio.name}".`,
+    "Eliminar posición"
   );
   if (!confirmed) return;
   try {
@@ -1715,8 +1771,10 @@ async function deletePosition(portfolioId, ticker) {
 }
 
 async function deleteTransaction(transactionId, ticker) {
-  const confirmed = window.confirm(
-    `¿Borrar la compra de ${ticker}? La operación se rechazará si una venta posterior necesita estas unidades.`
+  const confirmed = await requestConfirmation(
+    "¿Borrar esta compra?",
+    `Se eliminará la compra de ${ticker}. La operación se rechazará si una venta posterior necesita estas unidades.`,
+    "Borrar compra"
   );
   if (!confirmed) return;
   try {
@@ -1734,6 +1792,7 @@ $("#new-transaction-page").addEventListener("click", () => openDataForm("transac
 $("#new-transaction-positions").addEventListener("click", () => openDataForm("transaction"));
 $("#new-dividend").addEventListener("click", () => openDataForm("dividend"));
 $("#new-dividend-page").addEventListener("click", () => openDataForm("dividend"));
+$("#new-dividend-positions").addEventListener("click", () => openDataForm("dividend"));
 $("#positions-back").addEventListener("click", () => {
   showPage("overview");
   if (selectedPortfolioId) openPortfolio(selectedPortfolioId);

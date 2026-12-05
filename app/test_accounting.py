@@ -20,6 +20,7 @@ from app.main import (
     Portfolio,
     Transaction,
     TransactionInput,
+    ThemePreferenceInput,
     User,
     calculate_positions,
     current_asset_name,
@@ -27,11 +28,14 @@ from app.main import (
     delete_portfolio,
     delete_position,
     ensure_transaction_bank_column,
+    ensure_user_theme_column,
     history_period_for_span,
     market_asset_names,
+    me,
     list_transactions,
     open_tickers_for_portfolio,
     portfolio_payload,
+    portfolio_history,
     portfolio_history_data,
     resolve_asset_names,
     resolve_market_history,
@@ -39,6 +43,7 @@ from app.main import (
     remove_transaction,
     subtract_months,
     total_portfolio_history,
+    update_auth_preferences,
     update_transaction,
 )
 
@@ -422,6 +427,109 @@ class PositionAccountingTests(unittest.TestCase):
         self.assertEqual(by_portfolio["points"][-1]["value"], 66.0)
         engine.dispose()
 
+    def test_portfolio_history_supports_custom_ranges_and_ticker_series(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        first_day = date.today() - timedelta(days=2)
+        second_day = first_day + timedelta(days=1)
+        prices = {
+            "ACME": {first_day: 10.0, second_day: 12.0},
+            "BETA": {first_day: 5.0, second_day: 6.0},
+        }
+        intervals = []
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            selected = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            other = Portfolio(user_id=owner.id, name="Dividendos", strategy="Dividendos")
+            db.add_all([selected, other])
+            db.commit()
+            db.add_all([
+                Asset(user_id=owner.id, ticker="ACME", asset_type="accion"),
+                Asset(user_id=owner.id, ticker="BETA", asset_type="etf"),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=selected.id,
+                    ticker="ACME",
+                    side="BUY",
+                    quantity=Decimal("2"),
+                    price=Decimal("10"),
+                    traded_at=first_day,
+                ),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=selected.id,
+                    ticker="BETA",
+                    side="BUY",
+                    quantity=Decimal("1"),
+                    price=Decimal("5"),
+                    traded_at=first_day,
+                ),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=other.id,
+                    ticker="ACME",
+                    side="BUY",
+                    quantity=Decimal("10"),
+                    price=Decimal("10"),
+                    traded_at=first_day,
+                ),
+            ])
+            db.commit()
+
+            def resolve_history(ticker, period, start, end, session):
+                intervals.append((period, start, end))
+                return prices[ticker], False
+
+            with patch("app.main.resolve_market_history", side_effect=resolve_history):
+                history = portfolio_history(
+                    selected.id,
+                    "custom",
+                    "ticker",
+                    first_day,
+                    second_day,
+                    None,
+                    owner,
+                    db,
+                )
+                all_history = portfolio_history(
+                    selected.id,
+                    "all",
+                    "total",
+                    None,
+                    None,
+                    None,
+                    owner,
+                    db,
+                )
+                with self.assertRaises(HTTPException) as invalid_range:
+                    portfolio_history(
+                        selected.id,
+                        "custom",
+                        "total",
+                        first_day,
+                        date.today() + timedelta(days=1),
+                        None,
+                        owner,
+                        db,
+                    )
+
+        self.assertEqual(
+            {item["name"]: item["points"][-1]["value"] for item in history["series"]},
+            {"ACME": 24.0, "BETA": 6.0},
+        )
+        self.assertEqual(history["points"][-1]["value"], 30.0)
+        self.assertEqual(all_history["points"][-1]["date"], second_day.isoformat())
+        self.assertEqual(intervals[0][1:], (first_day, second_day))
+        self.assertEqual(intervals[-1][1:], (first_day, date.today()))
+        self.assertEqual(invalid_range.exception.status_code, 422)
+        engine.dispose()
+
     def test_global_history_supports_ytd_all_and_custom_ranges(self):
         engine = create_engine(
             "sqlite://",
@@ -512,6 +620,46 @@ class PositionAccountingTests(unittest.TestCase):
                 connection.execute(text("SELECT ticker FROM transactions WHERE id = 1")).scalar_one(),
                 "ACME",
             )
+        engine.dispose()
+
+    def test_existing_users_get_an_idempotent_theme_preference_migration(self):
+        engine = create_engine("sqlite://")
+        with engine.begin() as connection:
+            connection.execute(text(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)"
+            ))
+            connection.execute(text(
+                "INSERT INTO users (id, email) VALUES (1, 'owner@example.com')"
+            ))
+            ensure_user_theme_column(connection)
+            ensure_user_theme_column(connection)
+
+            self.assertEqual(
+                connection.execute(
+                    text("SELECT theme_preference FROM users WHERE id = 1")
+                ).scalar_one(),
+                "light",
+            )
+        engine.dispose()
+
+    def test_theme_preference_is_saved_and_returned_for_the_user(self):
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            user = User(email="owner@example.com", password_hash="unused")
+            db.add(user)
+            db.commit()
+            result = update_auth_preferences(
+                ThemePreferenceInput(theme_preference="dark"),
+                user,
+                db,
+            )
+            db.expire(user)
+
+            self.assertEqual(result, {"theme_preference": "dark"})
+            self.assertEqual(me(user)["theme_preference"], "dark")
+            with self.assertRaises(ValidationError):
+                ThemePreferenceInput(theme_preference="sepia")
         engine.dispose()
 
     def test_multiple_buys_use_weighted_average_cost(self):

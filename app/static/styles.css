@@ -234,6 +234,8 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .composition-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; }
 .portfolio-scoped .composition-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .composition-grid .legend-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.donut-center { transition: opacity .12s ease; }
+.donut-canvas canvas:hover + .donut-center { opacity: 0; }
 .chart-legend { max-height: 200px; align-content: start; overflow-y: auto; }
 .portfolio-list { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
 .select-compact:disabled { background: #f8faf6; color: #75816f; cursor: not-allowed; opacity: .85; }
@@ -265,6 +267,23 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .portfolio-subnav small { margin-left: auto; color: #929b94; font-size: 9px; }
 .global-history-panel { margin-top: 13px; padding: 19px; }
 .global-history-panel .history-chart { height: 238px; margin-top: 8px; }
+.profile-menu { position: relative; }
+.profile-menu-trigger { padding: 0; border: 0; transition: box-shadow .15s ease; }
+.profile-menu-trigger:hover { box-shadow: 0 0 0 3px #e4ecd9; }
+.profile-menu-trigger:focus-visible { outline: 2px solid #95bd68; outline-offset: 3px; }
+.profile-theme-menu { position: absolute; top: calc(100% + 10px); right: 0; z-index: 8; display: grid; gap: 7px; width: 235px; padding: 14px; border: 1px solid #e6ebe4; border-radius: 11px; background: #fff; box-shadow: 0 12px 32px #17211d20; }
+.profile-theme-menu label { color: #47534b; font-size: 11px; font-weight: 700; }
+.profile-theme-menu select { width: 100%; padding: 9px 10px; border: 1px solid #e3e8e2; border-radius: 8px; outline: 0; background: #fff; color: #354139; font-size: 11px; }
+.profile-theme-menu select:focus { border-color: #95bd68; }
+.profile-theme-menu small { color: #939c95; font-size: 9px; line-height: 1.4; }
+.portfolio-history-panel { margin-top: 16px; padding: 19px; }
+.portfolio-history-panel .history-chart { height: 270px; margin-top: 8px; }
+.portfolio-positions-section { margin-top: 16px; }
+.portfolio-positions-heading { display: flex; align-items: center; margin: 0 0 9px; }
+.portfolio-positions-link { display: inline-flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: transparent; color: #354139; font: 700 14px Manrope,sans-serif; cursor: pointer; }
+.portfolio-positions-link:hover { color: #63864d; }
+.portfolio-positions-link small { display: grid; min-width: 20px; height: 20px; place-items: center; padding: 0 5px; border-radius: 7px; background: #edf4e7; color: #63864d; font: 700 10px Manrope,sans-serif; }
+.portfolio-positions-link > .ui-icon { color: #82927d; }
 .history-controls { display: flex; align-items: end; gap: 9px; }
 .history-controls label { display: grid; gap: 4px; color: #879188; font-size: 9px; font-weight: 800; letter-spacing: .5px; }
 .history-controls .select-compact { min-width: 130px; }
@@ -431,6 +450,10 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .history-series-toolbar button:hover { border-color: #617c4d; background: #2b3a2d; }
 :root.dark-theme .history-series-option { border-color: #344139; color: #c0cbc2; }
 :root.dark-theme .history-series-option:hover { border-color: #53674b; background: #202c24; }
+:root.dark-theme .profile-theme-menu { border-color: #39463d; background: #1b241e; }
+:root.dark-theme .profile-theme-menu label { color: #dce5de; }
+:root.dark-theme .profile-theme-menu select { border-color: #39463d; background: #202a23; color: #dce5de; }
+:root.dark-theme .profile-theme-menu small { color: #a4b0a7; }
 :root.dark-theme .icon-button,
 :root.dark-theme .small-link,
 :root.dark-theme .theme-toggle,
@@ -518,11 +541,11 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
   #page-positions > .page-heading { align-items: flex-start; flex-direction: column; }
   .positions-heading-actions { width: 100%; align-items: stretch; flex-direction: column; }
   .position-sort-control .select-compact { width: 100%; min-width: 0; }
-  .global-history-panel { padding: 15px; }
-  .global-history-panel .panel-heading { align-items: flex-start; }
+  .global-history-panel, .portfolio-history-panel { padding: 15px; }
+  .global-history-panel .panel-heading, .portfolio-history-panel .panel-heading { align-items: flex-start; }
   .history-controls { width: 100%; align-items: stretch; flex-direction: column; }
   .history-controls .select-compact { width: 100%; }
-  .global-history-panel .panel-heading { flex-wrap: wrap; }
+  .global-history-panel .panel-heading, .portfolio-history-panel .panel-heading { flex-wrap: wrap; }
   .history-series-list { max-height: 150px; }
   .movement-heading-actions { flex-wrap: wrap; }
   .timeline-carousel.has-pages { grid-template-columns: 24px minmax(0, 1fr) 24px; gap: 3px; }

@@ -74,6 +74,9 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    theme_preference: Mapped[str] = mapped_column(
+        String(10), default="light", server_default=text("'light'")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -173,6 +176,10 @@ class SignupInput(BaseModel):
 class LoginInput(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)
+
+
+class ThemePreferenceInput(BaseModel):
+    theme_preference: Literal["light", "dark", "system"]
 
 
 class PortfolioInput(BaseModel):
@@ -674,11 +681,25 @@ def ensure_transaction_bank_column(connection: Connection) -> None:
         )
 
 
+def ensure_user_theme_column(connection: Connection) -> None:
+    user_columns = {
+        column["name"] for column in inspect(connection).get_columns("users")
+    }
+    if "theme_preference" not in user_columns:
+        connection.execute(
+            text(
+                "ALTER TABLE users ADD COLUMN theme_preference "
+                "VARCHAR(10) NOT NULL DEFAULT 'light'"
+            )
+        )
+
+
 @app.on_event("startup")
 def create_tables() -> None:
     Base.metadata.create_all(bind=engine)
     with engine.begin() as connection:
         ensure_transaction_bank_column(connection)
+        ensure_user_theme_column(connection)
     with SessionLocal() as db:
         known_assets = set(db.execute(select(Asset.user_id, Asset.ticker)).all())
         old_tickers = db.execute(
@@ -708,7 +729,7 @@ def signup(data: SignupInput, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese email") from error
     db.refresh(user)
     request.session["user_id"] = user.id
-    return {"email": user.email}
+    return {"email": user.email, "theme_preference": user.theme_preference}
 
 
 @app.post("/api/auth/login")
@@ -723,7 +744,7 @@ def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Email o contraseña incorrectos")
     request.session.clear()
     request.session["user_id"] = user.id
-    return {"email": user.email}
+    return {"email": user.email, "theme_preference": user.theme_preference}
 
 
 @app.post("/api/auth/logout")
@@ -734,7 +755,18 @@ def logout(request: Request):
 
 @app.get("/api/auth/me")
 def me(user: User = Depends(require_user)):
-    return {"email": user.email}
+    return {"email": user.email, "theme_preference": user.theme_preference}
+
+
+@app.patch("/api/auth/preferences")
+def update_auth_preferences(
+    data: ThemePreferenceInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    user.theme_preference = data.theme_preference
+    db.commit()
+    return {"theme_preference": user.theme_preference}
 
 
 @app.get("/api/overview")
@@ -1288,19 +1320,12 @@ def history_period_for_span(start: date, end: date) -> str:
     return "max"
 
 
-@app.get("/api/history")
-def total_portfolio_history(
-    history_range: Annotated[
-        Literal["month", "3months", "6months", "year", "ytd", "all", "custom"],
-        Query(alias="range"),
-    ] = "month",
-    group_by: Literal["total", "asset_type", "ticker", "portfolio"] = "total",
-    start: date | None = None,
-    end: date | None = None,
-    user: User = Depends(require_user),
-    db: Session = Depends(get_db),
-):
-    transactions = user_transactions(db, user.id)
+def history_date_range(
+    history_range: str,
+    transactions: list[Transaction],
+    start: date | None,
+    end: date | None,
+) -> tuple[date, date] | None:
     today = date.today()
     if history_range == "month":
         start = subtract_one_month(today)
@@ -1319,19 +1344,47 @@ def total_portfolio_history(
         end = today
     elif history_range == "all":
         if not transactions:
-            return {
-                "points": [],
-                "series": [],
-                "stale_tickers": [],
-                "unavailable_tickers": [],
-            }
+            return None
         start = min(transaction.traded_at for transaction in transactions)
         end = today
-    elif start is None or end is None or start > end or end > today:
+    elif history_range == "custom" and (
+        start is None or end is None or start > end or end > today
+    ):
         raise HTTPException(
             status_code=422,
             detail="Selecciona un intervalo personalizado válido",
         )
+
+    if start is None or end is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Selecciona un intervalo personalizado válido",
+        )
+    return start, end
+
+
+@app.get("/api/history")
+def total_portfolio_history(
+    history_range: Annotated[
+        Literal["month", "3months", "6months", "year", "ytd", "all", "custom"],
+        Query(alias="range"),
+    ] = "month",
+    group_by: Literal["total", "asset_type", "ticker", "portfolio"] = "total",
+    start: date | None = None,
+    end: date | None = None,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    transactions = user_transactions(db, user.id)
+    date_range = history_date_range(history_range, transactions, start, end)
+    if date_range is None:
+        return {
+            "points": [],
+            "series": [],
+            "stale_tickers": [],
+            "unavailable_tickers": [],
+        }
+    start, end = date_range
 
     assets = {
         asset.ticker: asset.asset_type
@@ -1356,10 +1409,43 @@ def total_portfolio_history(
 @app.get("/api/portfolios/{portfolio_id}/history")
 def portfolio_history(
     portfolio_id: int,
-    days: Annotated[int, Query(ge=30, le=365)] = 90,
+    history_range: Annotated[
+        Literal["month", "3months", "6months", "year", "ytd", "all", "custom"] | None,
+        Query(alias="range"),
+    ] = None,
+    group_by: Literal["total", "asset_type", "ticker"] = "total",
+    start: date | None = None,
+    end: date | None = None,
+    days: Annotated[int | None, Query(ge=30, le=365)] = None,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
     owned_portfolio(db, user.id, portfolio_id)
     transactions = user_transactions(db, user.id, portfolio_id)
-    return portfolio_history_data(transactions, days, db)
+    if history_range is None:
+        end = date.today()
+        start = end - timedelta(days=days or 90)
+    else:
+        date_range = history_date_range(history_range, transactions, start, end)
+        if date_range is None:
+            return {
+                "points": [],
+                "series": [],
+                "stale_tickers": [],
+                "unavailable_tickers": [],
+            }
+        start, end = date_range
+
+    assets = {
+        asset.ticker: asset.asset_type
+        for asset in db.scalars(select(Asset).where(Asset.user_id == user.id))
+    }
+    return history_series_data(
+        transactions,
+        start,
+        end,
+        history_period_for_span(start, end),
+        db,
+        group_by,
+        asset_types=assets,
+    )

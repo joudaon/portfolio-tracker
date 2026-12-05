@@ -42,6 +42,7 @@ let workspaceLoadingCount = 0;
 let portfolioHistoryPromise = Promise.resolve();
 let globalHistoryPromise = Promise.resolve();
 let globalHistoryRequestId = 0;
+let portfolioHistoryRequestId = 0;
 let toastTimer;
 let confirmationResolver = null;
 let confirmationTrigger = null;
@@ -102,9 +103,18 @@ function percentageText(value, total) {
   return `${new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 }).format(value / total * 100)}%`;
 }
 
-function applyTheme(isDark, persist = false) {
+function getThemePreference() {
+  const preference = localStorage.getItem(themeStorageKey);
+  return ["light", "dark", "system"].includes(preference) ? preference : "light";
+}
+
+function isDarkThemePreference(preference) {
+  return preference === "dark"
+    || (preference === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+
+function applyTheme(isDark) {
   document.documentElement.classList.toggle("dark-theme", isDark);
-  if (persist) localStorage.setItem(themeStorageKey, isDark ? "dark" : "light");
   $$("[data-theme-toggle]").forEach((button) => {
     button.innerHTML = uiIcon(isDark ? "sun" : "moon");
     button.setAttribute("aria-label", isDark ? "Activar tema claro" : "Activar tema oscuro");
@@ -137,6 +147,54 @@ function applyTheme(isDark, persist = false) {
         chart.update();
       });
   }
+}
+
+function applyThemePreference(preference) {
+  if (!["light", "dark", "system"].includes(preference)) return;
+  localStorage.setItem(themeStorageKey, preference);
+  $("#profile-theme-select").value = preference;
+  applyTheme(isDarkThemePreference(preference));
+}
+
+async function setThemePreference(preference) {
+  if (!["light", "dark", "system"].includes(preference)) return;
+  if (!currentUser) {
+    applyThemePreference(preference);
+    return;
+  }
+  const selector = $("#profile-theme-select");
+  const themeButtons = $$("[data-theme-toggle]");
+  selector.disabled = true;
+  themeButtons.forEach((button) => { button.disabled = true; });
+  try {
+    const result = await api("/api/auth/preferences", {
+      method: "PATCH",
+      body: JSON.stringify({ theme_preference: preference }),
+    });
+    applyThemePreference(result.theme_preference);
+  } catch (error) {
+    selector.value = getThemePreference();
+    showToast(error.message, true);
+  } finally {
+    selector.disabled = false;
+    themeButtons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+function setProfileMenuOpen(isOpen, restoreFocus = false) {
+  $("#profile-theme-menu").classList.toggle("hidden", !isOpen);
+  $("#profile-menu-trigger").setAttribute("aria-expanded", String(isOpen));
+  if (isOpen) $("#profile-theme-select").focus();
+  else if (restoreFocus) $("#profile-menu-trigger").focus();
+}
+
+function initializeTheme() {
+  const preference = getThemePreference();
+  $("#profile-theme-select").value = preference;
+  applyTheme(isDarkThemePreference(preference));
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+    if (localStorage.getItem(themeStorageKey) === "system") applyTheme(event.matches);
+  });
 }
 
 function showToast(message, error = false) {
@@ -221,8 +279,11 @@ function settleConfirmation(confirmed) {
   if (resolve) resolve(confirmed);
 }
 
-async function enterApp(email) {
+async function enterApp(email, themePreference) {
   currentUser = email;
+  if (["light", "dark", "system"].includes(themePreference)) {
+    applyThemePreference(themePreference);
+  }
   assetNameRequestId += 1;
   assetNames = {};
   assetNamesLoaded = false;
@@ -311,10 +372,11 @@ function renderWorkspace() {
     $("#selected-portfolio").classList.remove("hidden");
     if (historyChart) historyChart.destroy();
     historyChart = null;
-    $("#history-chart").parentElement.classList.add("hidden");
-    $("#history-warning").classList.add("hidden");
-    $("#history-empty").textContent = "Cargando evolución de la cartera…";
-    $("#history-empty").classList.remove("hidden");
+    $("#portfolio-history-chart").parentElement.classList.add("hidden");
+    $("#portfolio-history-series-controls").classList.add("hidden");
+    $("#portfolio-history-warning").classList.add("hidden");
+    $("#portfolio-history-empty").textContent = "Cargando evolución de la cartera…";
+    $("#portfolio-history-empty").classList.remove("hidden");
     renderPortfolioDetails(portfolio);
     portfolioHistoryPromise = loadHistory();
     globalHistoryPromise = Promise.resolve();
@@ -322,9 +384,11 @@ function renderWorkspace() {
     $("#selected-portfolio").classList.add("hidden");
     if (historyChart) historyChart.destroy();
     historyChart = null;
-    $("#history-chart").parentElement.classList.add("hidden");
-    $("#history-warning").classList.add("hidden");
-    $("#history-empty").classList.add("hidden");
+    portfolioHistoryRequestId += 1;
+    $("#portfolio-history-chart").parentElement.classList.add("hidden");
+    $("#portfolio-history-warning").classList.add("hidden");
+    $("#portfolio-history-empty").classList.add("hidden");
+    $("#portfolio-history-series-controls").classList.add("hidden");
     portfolioHistoryPromise = Promise.resolve();
     globalHistoryPromise = loadGlobalHistory();
   }
@@ -510,6 +574,10 @@ function renderCompositionDonut(canvasSelector, legendSelector, totalSelector, r
 
 function renderPortfolioDetails(portfolio) {
   if (!portfolio) return;
+  const positionsLink = $("#open-positions-section");
+  positionsLink.dataset.openPositions = portfolio.id;
+  positionsLink.innerHTML = `Posiciones <small>${portfolio.positions.length}</small>${uiIcon("arrow-up-right", 14)}`;
+  positionsLink.setAttribute("aria-label", `Abrir posiciones de ${portfolio.name}`);
   $("#selected-title").textContent = portfolio.name;
   $("#selected-strategy").textContent = `Estrategia · ${portfolio.strategy}`;
   $("#selected-invested").textContent = money(portfolio.invested_value);
@@ -544,11 +612,10 @@ function renderPortfolioDetails(portfolio) {
     const assetType = assetTypeNames[position.asset_type] || "Acción";
     return `<div class="position-row">
       <span class="position-asset">
-        <b><button class="position-link" type="button" data-open-positions="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">${esc(position.ticker)}</button><i class="asset-type-pill">${assetType}</i></b>
+        <b>${esc(position.ticker)} <i class="asset-type-pill">${assetType}</i></b>
         ${assetNameMarkup(position.ticker)}
         <small>${number(position.quantity)} unidades · coste medio ${money(position.average_cost)}</small>
         <span class="position-row-actions">
-          <button class="position-history-link" type="button" data-open-positions="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">Ver compras ${uiIcon("arrow-up-right", 13)}</button>
           <button class="position-delete-link" type="button" data-delete-position="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Eliminar</button>
         </span>
       </span>
@@ -766,8 +833,8 @@ function drawHistoryChart(canvas, series, grouped = false, seriesLegend = null) 
         label: item.name,
         data: item.points.map((point) => point.value),
         borderColor: colors[index % colors.length],
-        backgroundColor: `${colors[index % colors.length]}18`,
-        fill: !grouped,
+        backgroundColor: `${colors[index % colors.length]}24`,
+        fill: true,
         tension: .25,
         pointRadius: 0,
         pointHoverRadius: 5,
@@ -840,11 +907,47 @@ function drawHistoryChart(canvas, series, grouped = false, seriesLegend = null) 
 }
 
 async function loadHistory() {
+  const requestId = ++portfolioHistoryRequestId;
   const portfolioId = selectedPortfolioId;
   if (!portfolioId) return;
+  const seriesLegend = $("#portfolio-history-series-controls");
+  seriesLegend.classList.add("hidden");
+  seriesLegend.innerHTML = "";
+  const range = $("#portfolio-history-range").value;
+  const groupBy = $("#portfolio-history-group").value;
+  const groupLabels = {
+    total: "Valor estimado de esta cartera a lo largo del tiempo",
+    asset_type: "Evolución separada por tipo de activo",
+    ticker: "Evolución separada por ticker",
+  };
+  $("#portfolio-history-description").textContent = groupLabels[groupBy];
+  const query = new URLSearchParams({ range, group_by: groupBy });
+  if (range === "custom") {
+    const start = $("#portfolio-history-from").value;
+    const end = $("#portfolio-history-to").value;
+    if (!start || !end || start > end || end > localDateValue(new Date())) {
+      $("#portfolio-history-range-error").textContent =
+        "Selecciona un intervalo válido hasta hoy; la fecha inicial debe ser anterior a la final.";
+      $("#portfolio-history-range-error").classList.remove("hidden");
+      $("#portfolio-history-chart").parentElement.classList.add("hidden");
+      $("#portfolio-history-empty").textContent = "Corrige las fechas para consultar la evolución.";
+      $("#portfolio-history-empty").classList.remove("hidden");
+      $("#portfolio-history-warning").classList.add("hidden");
+      if (historyChart) historyChart.destroy();
+      historyChart = null;
+      return;
+    }
+    query.set("start", start);
+    query.set("end", end);
+  }
+  $("#portfolio-history-range-error").classList.add("hidden");
+  $("#portfolio-history-chart").parentElement.classList.add("hidden");
+  $("#portfolio-history-empty").textContent = "Cargando evolución histórica…";
+  $("#portfolio-history-empty").classList.remove("hidden");
+  $("#portfolio-history-warning").classList.add("hidden");
   try {
-    const history = await api(`/api/portfolios/${portfolioId}/history?days=${$("#history-days").value}`);
-    if (portfolioId !== selectedPortfolioId) return;
+    const history = await api(`/api/portfolios/${portfolioId}/history?${query}`);
+    if (requestId !== portfolioHistoryRequestId || portfolioId !== selectedPortfolioId) return;
     const points = history.points || [];
     const warnings = [];
     if (history.stale_tickers?.length) {
@@ -853,28 +956,39 @@ async function loadHistory() {
     if (history.unavailable_tickers?.length) {
       warnings.push(`No hay históricos disponibles para: ${history.unavailable_tickers.join(", ")}.`);
     }
-    $("#history-warning").textContent = warnings.join(" ");
-    $("#history-warning").classList.toggle("hidden", warnings.length === 0);
+    $("#portfolio-history-warning").textContent = warnings.join(" ");
+    $("#portfolio-history-warning").classList.toggle("hidden", warnings.length === 0);
     if (historyChart) historyChart.destroy();
     historyChart = null;
-    $("#history-chart").parentElement.classList.toggle("hidden", points.length === 0);
-    $("#history-empty").classList.toggle("hidden", points.length > 0);
+    $("#portfolio-history-chart").parentElement.classList.toggle("hidden", points.length === 0);
+    $("#portfolio-history-empty").classList.toggle("hidden", points.length > 0);
     if (points.length === 0) {
-      $("#history-empty").textContent = history.unavailable_tickers?.length
+      seriesLegend.classList.add("hidden");
+      $("#portfolio-history-empty").textContent = history.unavailable_tickers?.length
         ? "No hay datos históricos disponibles para dibujar la evolución."
         : "Todavía no hay datos históricos suficientes para esta cartera.";
       return;
     }
     if (typeof Chart === "undefined") return;
-    historyChart = drawHistoryChart($("#history-chart"), [{ name: "Valor de cartera", points }]);
+    const series = history.series?.length
+      ? history.series
+      : [{ name: "Valor de cartera", points }];
+    historyChart = drawHistoryChart(
+      $("#portfolio-history-chart"),
+      series,
+      groupBy !== "total",
+      groupBy !== "total" ? seriesLegend : null
+    );
   } catch (error) {
-    if (portfolioId !== selectedPortfolioId) return;
+    if (requestId !== portfolioHistoryRequestId || portfolioId !== selectedPortfolioId) return;
+    seriesLegend.classList.add("hidden");
+    seriesLegend.innerHTML = "";
     if (historyChart) historyChart.destroy();
     historyChart = null;
-    $("#history-chart").parentElement.classList.add("hidden");
-    $("#history-warning").classList.add("hidden");
-    $("#history-empty").textContent = "No se pudo cargar la evolución histórica.";
-    $("#history-empty").classList.remove("hidden");
+    $("#portfolio-history-chart").parentElement.classList.add("hidden");
+    $("#portfolio-history-warning").classList.add("hidden");
+    $("#portfolio-history-empty").textContent = "No se pudo cargar la evolución histórica.";
+    $("#portfolio-history-empty").classList.remove("hidden");
     showToast(error.message, true);
   }
 }
@@ -1061,6 +1175,12 @@ function initializeGlobalHistoryDates() {
   start.setDate(start.getDate() - 30);
   $("#global-history-from").value = localDateValue(start);
   $("#global-history-to").value = localDateValue(end);
+}
+
+function initializePortfolioHistoryDates() {
+  const { from, to } = timelineDateRange(1);
+  $("#portfolio-history-from").value = from;
+  $("#portfolio-history-to").value = to;
 }
 
 function filterTimelineRange(rows) {
@@ -1631,7 +1751,7 @@ $("#auth-form").addEventListener("submit", async (event) => {
   try {
     const route = authMode === "signup" ? "/api/auth/signup" : "/api/auth/login";
     const result = await api(route, { method: "POST", body: JSON.stringify({ email: form.get("email"), password: form.get("password") }) });
-    await enterApp(result.email);
+    await enterApp(result.email, result.theme_preference);
     showToast(authMode === "signup" ? "Tu espacio está listo. ¡Bienvenido!" : "Sesión iniciada correctamente.");
   } catch (error) {
     showToast(error.message, true);
@@ -1673,8 +1793,15 @@ $("#data-form").addEventListener("submit", async (event) => {
 
 $$("[data-auth]").forEach((button) => button.addEventListener("click", () => openAuth(button.dataset.auth)));
 $$("[data-theme-toggle]").forEach((button) => button.addEventListener("click", () => {
-  applyTheme(!document.documentElement.classList.contains("dark-theme"), true);
+  const preference = document.documentElement.classList.contains("dark-theme") ? "light" : "dark";
+  void setThemePreference(preference);
 }));
+$("#profile-menu-trigger").addEventListener("click", () => {
+  setProfileMenuOpen($("#profile-theme-menu").classList.contains("hidden"));
+});
+$("#profile-theme-select").addEventListener("change", (event) => {
+  setThemePreference(event.currentTarget.value);
+});
 $$("[data-close]").forEach((button) => button.addEventListener("click", closeModals));
 $("#composition-mode-toggle").addEventListener("click", (event) => {
   compositionMode = compositionMode === "value" ? "percentage" : "value";
@@ -1721,6 +1848,8 @@ $("#logout").addEventListener("click", async () => {
   assetNameRequestId += 1;
   assetNames = {};
   assetNamesLoaded = false;
+  currentUser = "";
+  setProfileMenuOpen(false);
   selectedPortfolioId = null;
   expandedPortfolioId = null;
   showPage("overview");
@@ -1797,7 +1926,14 @@ $("#positions-back").addEventListener("click", () => {
   showPage("overview");
   if (selectedPortfolioId) openPortfolio(selectedPortfolioId);
 });
-$("#history-days").addEventListener("change", loadHistory);
+$("#portfolio-history-range").addEventListener("change", () => {
+  const isCustom = $("#portfolio-history-range").value === "custom";
+  $("#portfolio-history-custom-range").classList.toggle("hidden", !isCustom);
+  loadHistory();
+});
+$("#portfolio-history-group").addEventListener("change", loadHistory);
+$("#portfolio-history-from").addEventListener("change", loadHistory);
+$("#portfolio-history-to").addEventListener("change", loadHistory);
 $("#global-history-range").addEventListener("change", () => {
   const isCustom = $("#global-history-range").value === "custom";
   $("#global-history-custom-range").classList.toggle("hidden", !isCustom);
@@ -1809,6 +1945,7 @@ $("#global-history-to").addEventListener("change", loadGlobalHistory);
 $("#position-sort").addEventListener("change", () => renderPositions());
 initializeTimelineDates();
 initializeGlobalHistoryDates();
+initializePortfolioHistoryDates();
 $("#timeline-range").addEventListener("change", () => {
   $("#timeline-custom-range").classList.toggle("hidden", $("#timeline-range").value !== "custom");
   renderTransactions();
@@ -1897,6 +2034,7 @@ $("#dividend-calendar-grid").addEventListener("click", (event) => {
   renderDividendDayDetails(selectedDividendDate);
 });
 document.addEventListener("click", (event) => {
+  if (!$("#profile-menu").contains(event.target)) setProfileMenuOpen(false);
   const editTransactionButton = event.target.closest("[data-edit-transaction]");
   if (editTransactionButton) {
     const transaction = transactions.find(
@@ -1959,11 +2097,15 @@ document.addEventListener("click", (event) => {
     openPortfolio(portfolio.dataset.openPortfolio);
   }
 });
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeModals(); });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  closeModals();
+  if (!$("#profile-theme-menu").classList.contains("hidden")) setProfileMenuOpen(false, true);
+});
 
-applyTheme(document.documentElement.classList.contains("dark-theme"));
+initializeTheme();
 api("/api/auth/me")
-  .then((user) => enterApp(user.email))
+  .then((user) => enterApp(user.email, user.theme_preference))
   .catch((error) => {
     setWorkspaceLoading(false);
     $("#landing").classList.remove("hidden");

@@ -1,13 +1,18 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const palette = ["#9dc966", "#8075bf", "#e7ae6a", "#69a9a0", "#d27d6b", "#86a5d6", "#b4a1bf", "#d3ca70"];
+const assetTypeNames = { accion: "Acción", etf: "ETF", fondo: "Fondo", alternativo: "Alternativo" };
 let authMode = "signup";
 let currentUser = "";
-let overviewData = { portfolios: [], assets: [], strategies: [], total_value: 0 };
+let overviewData = { portfolios: [], assets: [], asset_types: [], asset_catalog: [], strategies: [], total_value: 0 };
 let transactions = [];
 let dividends = [];
+let assetCategories = {};
+let timelineTransactionsByDate = new Map();
 let compositionChart;
 let historyChart;
+let dividendTickerChart;
+let dividendCumulativeChart;
 let selectedPortfolioId = null;
 let toastTimer;
 
@@ -111,6 +116,9 @@ function renderOverview() {
   $("#donut-total").textContent = money(overviewData.total_value);
   $("#portfolio-count").textContent = overviewData.portfolios.length;
   const positions = overviewData.portfolios.flatMap((portfolio) => portfolio.positions);
+  assetCategories = Object.fromEntries(
+    (overviewData.asset_catalog || []).map((asset) => [asset.ticker, asset.asset_type])
+  );
   $("#asset-count").textContent = positions.length;
   $("#strategy-count").textContent = new Set(overviewData.portfolios.map((portfolio) => portfolio.strategy)).size;
   $("#empty-portfolios").classList.toggle("hidden", overviewData.portfolios.length > 0);
@@ -144,14 +152,14 @@ function renderComposition() {
   const colors = rows.map((_, index) => palette[index % palette.length]);
   const legend = $("#composition-legend");
   legend.innerHTML = rows.length ? rows.slice(0, 6).map((row, index) => `
-    <div class="legend-row"><i class="legend-dot" style="background:${colors[index]}"></i><span>${esc(row.name)}</span><b>${money(row.value)}</b></div>
+    <div class="legend-row"><i class="legend-dot" style="background:${colors[index]}"></i><span>${esc(type === "asset_types" ? assetTypeNames[row.name] || row.name : row.name)}</span><b>${money(row.value)}</b></div>
   `).join("") : `<div class="empty-state">Añade activos para ver la distribución de tu cartera.</div>`;
   if (typeof Chart === "undefined") return;
   if (compositionChart) compositionChart.destroy();
   compositionChart = new Chart($("#composition-chart"), {
     type: "doughnut",
     data: {
-      labels: rows.map((row) => row.name),
+      labels: rows.map((row) => type === "asset_types" ? assetTypeNames[row.name] || row.name : row.name),
       datasets: [{ data: rows.map((row) => row.value), backgroundColor: colors, borderWidth: 0, hoverOffset: 4 }],
     },
     options: { cutout: "76%", plugins: { legend: { display: false }, tooltip: { callbacks: { label: (context) => `${context.label}: ${money(context.raw)}` } } } },
@@ -165,11 +173,16 @@ async function openPortfolio(id) {
   $("#selected-portfolio").classList.remove("hidden");
   $("#selected-title").textContent = portfolio.name;
   $("#selected-strategy").textContent = `Estrategia · ${portfolio.strategy}`;
+  $("#selected-invested").textContent = money(portfolio.invested_value);
   $("#selected-value").textContent = money(portfolio.value);
+  $("#selected-gain").textContent = money(portfolio.unrealized_gain);
+  $("#selected-gain").classList.toggle("change-up", portfolio.unrealized_gain > 0);
+  $("#selected-gain").classList.toggle("change-down", portfolio.unrealized_gain < 0);
   $("#position-list").innerHTML = portfolio.positions.length ? portfolio.positions.map((position) => {
     const change = position.change_percent;
     const changeClass = change === null ? "" : change >= 0 ? "change-up" : "change-down";
-    return `<div class="position-row"><span>${esc(position.ticker)}<small>${number(position.quantity)} unidades · coste medio ${money(position.average_cost)}</small></span><b>${money(position.market_value)}</b><span class="${changeClass}">${change === null ? "—" : `${change >= 0 ? "+" : ""}${number(change, 2)}%`}</span></div>`;
+    const assetType = assetTypeNames[position.asset_type] || "Acción";
+    return `<div class="position-row"><span class="position-asset"><b>${esc(position.ticker)} <i class="asset-type-pill">${assetType}</i></b><small>${number(position.quantity)} unidades · coste medio ${money(position.average_cost)}</small></span><span class="position-current">${money(position.price)}</span><b class="position-market-value">${money(position.market_value)}</b><span class="${changeClass}">${change === null ? "—" : `${change >= 0 ? "+" : ""}${number(change, 2)}%`}</span></div>`;
   }).join("") : `<div class="empty-state">Aún no hay posiciones en esta cartera.</div>`;
   await loadHistory();
 }
@@ -223,6 +236,138 @@ function renderTransactions() {
   $("#transactions-body").innerHTML = rows.map((item) => `
     <tr><td>${esc(item.ticker)}</td><td>${esc(item.portfolio)}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${number(item.quantity)}</td><td>${money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td></tr>
   `).join("");
+  renderTransactionTimeline(filterTimelineRange(rows), rows.length > 0);
+}
+
+function localDateValue(value) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function timelineDateRange(months) {
+  const end = new Date();
+  end.setHours(0, 0, 0, 0);
+  const start = new Date(end);
+  const day = start.getDate();
+  start.setDate(1);
+  start.setMonth(start.getMonth() - months);
+  const lastDay = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  start.setDate(Math.min(day, lastDay));
+  return { from: localDateValue(start), to: localDateValue(end) };
+}
+
+function initializeTimelineDates() {
+  const { from, to } = timelineDateRange(1);
+  $("#timeline-from").value = from;
+  $("#timeline-to").value = to;
+}
+
+function filterTimelineRange(rows) {
+  const range = $("#timeline-range").value;
+  const error = $("#timeline-range-error");
+  let from;
+  let to;
+  if (range === "all") {
+    error.classList.add("hidden");
+    return rows;
+  }
+  if (range === "custom") {
+    from = $("#timeline-from").value;
+    to = $("#timeline-to").value;
+    if (!from || !to || from > to) {
+      error.textContent = "Selecciona un intervalo válido: la fecha inicial debe ser anterior a la fecha final.";
+      error.classList.remove("hidden");
+      return [];
+    }
+  } else {
+    ({ from, to } = timelineDateRange(Number(range)));
+  }
+  error.classList.add("hidden");
+  return rows.filter((item) => item.traded_at >= from && item.traded_at <= to);
+}
+
+function showTimelineTooltip(items, trigger) {
+  const tooltip = $("#timeline-tooltip");
+  const date = formatDate(items[0].traded_at);
+  tooltip.innerHTML = `
+    <div class="timeline-tooltip-heading"><b>${date}</b><span>${items.length} ${items.length === 1 ? "operación" : "operaciones"}</span></div>
+    <div class="timeline-tooltip-operations">${items.map((item) => `
+      <div class="timeline-tooltip-operation">
+        <div class="timeline-tooltip-operation-heading"><b>${esc(item.ticker)}</b><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.side === "BUY" ? "Compra" : "Venta"}</span></div>
+        <div class="timeline-tooltip-grid">
+          <div class="timeline-detail-item"><small>CARTERA</small><strong>${esc(item.portfolio)}</strong></div>
+          <div class="timeline-detail-item"><small>UNIDADES</small><strong>${number(item.quantity)}</strong></div>
+          <div class="timeline-detail-item"><small>PRECIO</small><strong>${money(item.price)}</strong></div>
+          <div class="timeline-detail-item timeline-tooltip-total"><small>TOTAL</small><strong>${money(item.total)}</strong></div>
+        </div>
+      </div>
+    `).join("")}</div>
+  `;
+  tooltip.classList.remove("hidden");
+  const triggerBounds = trigger.getBoundingClientRect();
+  const tooltipBounds = tooltip.getBoundingClientRect();
+  const margin = 12;
+  const left = Math.max(
+    margin,
+    Math.min(
+      triggerBounds.left + triggerBounds.width / 2 - tooltipBounds.width / 2,
+      window.innerWidth - tooltipBounds.width - margin
+    )
+  );
+  const above = triggerBounds.top - tooltipBounds.height - margin;
+  const top = above >= margin
+    ? above
+    : Math.min(triggerBounds.bottom + margin, window.innerHeight - tooltipBounds.height - margin);
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${Math.max(margin, top)}px`;
+}
+
+function hideTimelineTooltip() {
+  $("#timeline-tooltip").classList.add("hidden");
+}
+
+function renderTransactionTimeline(rows, hasMovements) {
+  const timeline = $("#transaction-timeline");
+  hideTimelineTooltip();
+  timelineTransactionsByDate = new Map();
+  const ordered = [...rows].sort((a, b) =>
+    a.traded_at.localeCompare(b.traded_at) || a.id - b.id
+  );
+  if (!ordered.length) {
+    const canShowAll = hasMovements
+      && $("#timeline-range").value !== "all"
+      && $("#timeline-range-error").classList.contains("hidden");
+    timeline.innerHTML = canShowAll
+      ? `<div class="timeline-empty"><span>No hay movimientos dentro de este intervalo.</span><button type="button" class="timeline-show-all" data-show-all-timeline>Ver todo el historial</button></div>`
+      : `<div class="timeline-empty">No hay movimientos dentro de este intervalo.</div>`;
+    return;
+  }
+  ordered.forEach((item) => {
+    const sameDay = timelineTransactionsByDate.get(item.traded_at) || [];
+    sameDay.push(item);
+    timelineTransactionsByDate.set(item.traded_at, sameDay);
+  });
+  const days = [...timelineTransactionsByDate];
+  timeline.innerHTML = `
+    <div class="timeline-track${days.length === 1 ? " single" : ""}">
+      ${days.map(([day, items]) => {
+        const date = formatDate(day);
+        const side = items.every((item) => item.side === "SELL")
+          ? "SELL"
+          : items.every((item) => item.side === "BUY") ? "BUY" : "MIXED";
+        const label = items.length === 1
+          ? `${items[0].ticker} · ${items[0].side === "BUY" ? "Compra" : "Venta"}`
+          : `${items.length} operaciones`;
+        return `<button type="button" class="timeline-event" data-side="${side}" data-timeline-date="${day}" aria-label="${esc(`${date}: ${items.length} ${items.length === 1 ? "operación" : "operaciones"}`)}">
+          <span class="timeline-point" aria-hidden="true"></span>
+          <span class="timeline-date">${date}</span>
+          <span class="timeline-label">${esc(label)}</span>
+        </button>`;
+      }).join("")}
+    </div>
+  `;
 }
 
 function renderDividends() {
@@ -236,10 +381,119 @@ function renderDividends() {
   $("#dividends-body").innerHTML = rows.map((item) => `
     <tr><td>${esc(item.ticker)}</td><td>${esc(item.portfolio)}</td><td>${money(item.amount)}</td><td>${formatDate(item.paid_at)}</td><td>${esc(item.notes || "—")}</td></tr>
   `).join("");
+  renderDividendCharts(rows);
+}
+
+function renderDividendCharts(rows) {
+  if (dividendTickerChart) dividendTickerChart.destroy();
+  if (dividendCumulativeChart) dividendCumulativeChart.destroy();
+  dividendTickerChart = null;
+  dividendCumulativeChart = null;
+
+  const empty = rows.length === 0;
+  $("#dividend-ticker-chart").classList.toggle("hidden", empty);
+  $("#dividend-cumulative-chart").classList.toggle("hidden", empty);
+  $("#dividend-ticker-empty").classList.toggle("hidden", !empty);
+  $("#dividend-cumulative-empty").classList.toggle("hidden", !empty);
+  if (empty || typeof Chart === "undefined") return;
+
+  const tickerTotals = new Map();
+  const monthlyTotals = new Map();
+  rows.forEach((item) => {
+    tickerTotals.set(item.ticker, (tickerTotals.get(item.ticker) || 0) + item.amount);
+    const month = item.paid_at.slice(0, 7);
+    monthlyTotals.set(month, (monthlyTotals.get(month) || 0) + item.amount);
+  });
+
+  const tickerRows = [...tickerTotals].sort((a, b) => b[1] - a[1]);
+  const monthlyRows = [...monthlyTotals].sort(([a], [b]) => a.localeCompare(b));
+  let runningTotal = 0;
+  const cumulativeValues = monthlyRows.map(([, amount]) => (runningTotal += amount));
+  const monthLabels = monthlyRows.map(([month]) =>
+    new Date(`${month}-01T12:00:00`).toLocaleDateString("es-ES", { month: "short", year: "2-digit" })
+  );
+
+  dividendTickerChart = new Chart($("#dividend-ticker-chart"), {
+    type: "bar",
+    data: {
+      labels: tickerRows.map(([symbol]) => symbol),
+      datasets: [{
+        data: tickerRows.map(([, amount]) => amount),
+        backgroundColor: tickerRows.map((_, index) => palette[index % palette.length]),
+        borderRadius: 5,
+        maxBarThickness: 25,
+      }],
+    },
+    options: {
+      indexAxis: "y",
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (context) => money(context.raw) } },
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          grid: { color: "#eff2ee" },
+          ticks: {
+            color: "#909991",
+            font: { size: 9 },
+            callback: (value) => new Intl.NumberFormat("es-ES", { notation: "compact", maximumFractionDigits: 1 }).format(value),
+          },
+          border: { display: false },
+        },
+        y: { grid: { display: false }, ticks: { color: "#68746d", font: { size: 10 } }, border: { display: false } },
+      },
+    },
+  });
+
+  dividendCumulativeChart = new Chart($("#dividend-cumulative-chart"), {
+    type: "line",
+    data: {
+      labels: monthLabels,
+      datasets: [{
+        data: cumulativeValues,
+        borderColor: "#83ae51",
+        backgroundColor: "#a9d77f25",
+        fill: true,
+        tension: .3,
+        pointRadius: 3,
+        pointHoverRadius: 5,
+        borderWidth: 2,
+      }],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (context) => money(context.raw) } },
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: "#909991", font: { size: 9 } }, border: { display: false } },
+        y: {
+          beginAtZero: true,
+          grid: { color: "#eff2ee" },
+          ticks: {
+            color: "#909991",
+            font: { size: 9 },
+            callback: (value) => new Intl.NumberFormat("es-ES", { notation: "compact", maximumFractionDigits: 1 }).format(value),
+          },
+          border: { display: false },
+        },
+      },
+    },
+  });
 }
 
 function formatDate(value) {
   return new Date(`${value}T12:00:00`).toLocaleDateString("es-ES", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function dividendTickerOptions(portfolioId) {
+  const portfolio = overviewData.portfolios.find((item) => item.id === Number(portfolioId));
+  return (portfolio?.positions || [])
+    .map((position) => `<option value="${esc(position.ticker)}">${esc(position.ticker)}</option>`)
+    .join("");
 }
 
 function showPage(name) {
@@ -254,7 +508,17 @@ function openDataForm(kind) {
     openDataForm("portfolio");
     return;
   }
-  const portfolioOptions = overviewData.portfolios.map((portfolio) => `<option value="${portfolio.id}">${esc(portfolio.name)}</option>`).join("");
+  const dividendPortfolios = overviewData.portfolios.filter((portfolio) => portfolio.positions.length > 0);
+  if (kind === "dividend" && dividendPortfolios.length === 0) {
+    showToast("Registra primero una compra para poder añadir dividendos.", true);
+    return;
+  }
+  const selectedDividendPortfolio = dividendPortfolios.find((portfolio) => portfolio.id === selectedPortfolioId)
+    || dividendPortfolios[0];
+  const formPortfolios = kind === "dividend" ? dividendPortfolios : overviewData.portfolios;
+  const portfolioOptions = formPortfolios.map((portfolio) => `
+    <option value="${portfolio.id}" ${kind === "dividend" && portfolio.id === selectedDividendPortfolio.id ? "selected" : ""}>${esc(portfolio.name)}</option>
+  `).join("");
   const today = new Date().toISOString().slice(0, 10);
   const form = $("#data-form");
   if (kind === "portfolio") {
@@ -271,6 +535,7 @@ function openDataForm(kind) {
       <label>Tipo de operación<select name="side"><option value="BUY">Compra</option><option value="SELL">Venta</option></select></label>
       <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
       <label>Ticker<input name="ticker" required maxlength="20" placeholder="Ej. AAPL"></label>
+      <label>Tipo de activo<select name="asset_type" required><option value="accion">Acción</option><option value="etf">ETF</option><option value="fondo">Fondo</option><option value="alternativo">Alternativo</option></select></label>
       <label>Unidades<input name="quantity" required type="number" min="0.00000001" step="any" placeholder="10"></label>
       <label>Precio por unidad (€)<input name="price" required type="number" min="0.00000001" step="any" placeholder="185,50"></label>
       <label>Fecha<input name="traded_at" required type="date" value="${today}"></label>
@@ -280,13 +545,25 @@ function openDataForm(kind) {
     $("#form-description").textContent = "Guarda un ingreso por dividendos en tu historial.";
     form.innerHTML = `
       <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
-      <label>Ticker<input name="ticker" required maxlength="20" placeholder="Ej. KO"></label>
+      <label>Ticker<select name="ticker" required>${dividendTickerOptions(selectedDividendPortfolio.id)}</select></label>
       <label>Importe recibido (€)<input name="amount" required type="number" min="0.00000001" step="any" placeholder="24,50"></label>
       <label>Fecha de cobro<input name="paid_at" required type="date" value="${today}"></label>
       <label class="full-width">Notas (opcional)<input name="notes" maxlength="250" placeholder="Ej. Dividendo trimestral"></label>
       <button class="button button-accent button-full" type="submit">Guardar dividendo <span>↗</span></button>`;
   }
   form.dataset.kind = kind;
+  if (kind === "transaction") {
+    const tickerInput = form.querySelector('[name="ticker"]');
+    const assetTypeSelect = form.querySelector('[name="asset_type"]');
+    tickerInput.addEventListener("input", () => {
+      assetTypeSelect.value = assetCategories[tickerInput.value.trim().toUpperCase()] || "accion";
+    });
+  }
+  if (kind === "dividend") {
+    form.querySelector('[name="portfolio_id"]').addEventListener("change", (event) => {
+      form.querySelector('[name="ticker"]').innerHTML = dividendTickerOptions(event.target.value);
+    });
+  }
   $("#form-modal").classList.remove("hidden");
   form.querySelector("input, select").focus();
 }
@@ -339,11 +616,62 @@ $("#logout").addEventListener("click", async () => {
 $("#add-portfolio").addEventListener("click", () => openDataForm("portfolio"));
 $("#add-portfolio-short").addEventListener("click", () => openDataForm("portfolio"));
 $("#empty-create-portfolio").addEventListener("click", () => openDataForm("portfolio"));
+$("#delete-portfolio").addEventListener("click", async () => {
+  const portfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
+  if (!portfolio) return;
+  const confirmed = window.confirm(
+    `¿Eliminar la cartera "${portfolio.name}"? También se borrarán permanentemente sus movimientos y dividendos.`
+  );
+  if (!confirmed) return;
+  try {
+    await api(`/api/portfolios/${portfolio.id}`, { method: "DELETE" });
+    selectedPortfolioId = null;
+    $("#selected-portfolio").classList.add("hidden");
+    await loadWorkspace();
+    showToast("Cartera eliminada junto con sus movimientos y dividendos.");
+  } catch (error) {
+    showToast(error.message, true);
+  }
+});
 $("#new-transaction").addEventListener("click", () => openDataForm("transaction"));
 $("#new-transaction-page").addEventListener("click", () => openDataForm("transaction"));
 $("#new-dividend").addEventListener("click", () => openDataForm("dividend"));
 $("#composition-type").addEventListener("change", renderComposition);
 $("#history-days").addEventListener("change", loadHistory);
+initializeTimelineDates();
+$("#timeline-range").addEventListener("change", () => {
+  $("#timeline-custom-range").classList.toggle("hidden", $("#timeline-range").value !== "custom");
+  renderTransactions();
+});
+$("#timeline-from").addEventListener("change", renderTransactions);
+$("#timeline-to").addEventListener("change", renderTransactions);
+const transactionTimeline = $("#transaction-timeline");
+function revealTimelineTransaction(event) {
+  const button = event.target.closest("[data-timeline-date]");
+  if (!button || !transactionTimeline.contains(button)) return;
+  const items = timelineTransactionsByDate.get(button.dataset.timelineDate);
+  if (items) showTimelineTooltip(items, button);
+}
+transactionTimeline.addEventListener("pointerover", (event) => {
+  const button = event.target.closest("[data-timeline-date]");
+  if (button && !button.contains(event.relatedTarget)) revealTimelineTransaction(event);
+});
+transactionTimeline.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-show-all-timeline]")) return;
+  $("#timeline-range").value = "all";
+  $("#timeline-custom-range").classList.add("hidden");
+  renderTransactions();
+});
+transactionTimeline.addEventListener("pointerout", (event) => {
+  const button = event.target.closest("[data-timeline-date]");
+  if (button && !button.contains(event.relatedTarget)) hideTimelineTooltip();
+});
+transactionTimeline.addEventListener("focusin", revealTimelineTransaction);
+transactionTimeline.addEventListener("focusout", (event) => {
+  if (!transactionTimeline.contains(event.relatedTarget)) hideTimelineTooltip();
+});
+window.addEventListener("scroll", hideTimelineTooltip, true);
+window.addEventListener("resize", hideTimelineTooltip);
 $("#filter-ticker").addEventListener("input", renderTransactions);
 $("#filter-portfolio").addEventListener("change", renderTransactions);
 $("#filter-side").addEventListener("change", renderTransactions);

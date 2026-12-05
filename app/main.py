@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, create_engine, select
+from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, UniqueConstraint, create_engine, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
@@ -71,6 +71,16 @@ class Portfolio(Base):
     strategy: Mapped[str] = mapped_column(String(80), default="Largo plazo")
     currency: Mapped[str] = mapped_column(String(3), default="EUR")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    __table_args__ = (UniqueConstraint("user_id", "ticker", name="uq_assets_user_ticker"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    ticker: Mapped[str] = mapped_column(String(20))
+    asset_type: Mapped[str] = mapped_column(String(20), default="accion")
 
 
 class Transaction(Base):
@@ -135,6 +145,7 @@ class TransactionInput(BaseModel):
     portfolio_id: int
     ticker: str = Field(min_length=1, max_length=20)
     side: Literal["BUY", "SELL"]
+    asset_type: Literal["accion", "etf", "fondo", "alternativo"]
     quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     price: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     traded_at: date
@@ -217,6 +228,14 @@ def calculate_positions(transactions: list[Transaction]) -> dict[tuple[int, str]
     return {key: value for key, value in positions.items() if value["quantity"] > 0}
 
 
+def open_tickers_for_portfolio(transactions: list[Transaction], portfolio_id: int) -> set[str]:
+    return {
+        ticker
+        for (position_portfolio_id, ticker) in calculate_positions(transactions)
+        if position_portfolio_id == portfolio_id
+    }
+
+
 _quote_cache: dict[str, tuple[float, float | None]] = {}
 _quote_lock = threading.Lock()
 QUOTE_CACHE_SECONDS = 300
@@ -273,33 +292,46 @@ def current_quote(ticker: str) -> float | None:
     return price
 
 
-def portfolio_payload(portfolio: Portfolio, positions: dict, quotes: dict[str, float | None]) -> dict:
+def portfolio_payload(
+    portfolio: Portfolio,
+    positions: dict,
+    quotes: dict[str, float | None],
+    asset_types: dict[str, str],
+) -> dict:
     items = []
     total = 0.0
+    invested = 0.0
     for (portfolio_id, ticker), position in positions.items():
         if portfolio_id != portfolio.id:
             continue
         quote = quotes.get(ticker)
-        market_value = float(position["quantity"]) * quote if quote is not None else None
+        quantity = float(position["quantity"])
+        average_cost = float(position["average_cost"])
+        market_value = quantity * quote if quote is not None else None
+        invested += quantity * average_cost
         if market_value is not None:
             total += market_value
         items.append({
             "ticker": ticker,
-            "quantity": float(position["quantity"]),
-            "average_cost": float(position["average_cost"]),
+            "asset_type": asset_types.get(ticker, "accion"),
+            "quantity": quantity,
+            "average_cost": average_cost,
             "price": quote,
             "market_value": market_value,
             "change_percent": (
-                (quote / float(position["average_cost"]) - 1) * 100
-                if quote is not None and position["average_cost"] > 0 else None
+                (quote / average_cost - 1) * 100
+                if quote is not None and average_cost > 0 else None
             ),
         })
+    quotes_complete = all(item["market_value"] is not None for item in items)
     return {
         "id": portfolio.id,
         "name": portfolio.name,
         "strategy": portfolio.strategy,
         "currency": portfolio.currency,
         "value": total,
+        "invested_value": invested,
+        "unrealized_gain": total - invested if quotes_complete else None,
         "positions": items,
     }
 
@@ -307,6 +339,15 @@ def portfolio_payload(portfolio: Portfolio, positions: dict, quotes: dict[str, f
 @app.on_event("startup")
 def create_tables() -> None:
     Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        known_assets = set(db.execute(select(Asset.user_id, Asset.ticker)).all())
+        old_tickers = db.execute(
+            select(Transaction.user_id, Transaction.ticker).distinct()
+        ).all()
+        for user_id, ticker in old_tickers:
+            if (user_id, ticker) not in known_assets:
+                db.add(Asset(user_id=user_id, ticker=ticker, asset_type="accion"))
+        db.commit()
 
 
 @app.get("/")
@@ -360,15 +401,21 @@ def me(user: User = Depends(require_user)):
 def overview(user: User = Depends(require_user), db: Session = Depends(get_db)):
     portfolios = list(db.scalars(select(Portfolio).where(Portfolio.user_id == user.id).order_by(Portfolio.id)))
     positions = calculate_positions(user_transactions(db, user.id))
+    asset_types = {
+        asset.ticker: asset.asset_type
+        for asset in db.scalars(select(Asset).where(Asset.user_id == user.id))
+    }
     tickers = sorted({ticker for _, ticker in positions})
     quotes = {ticker: current_quote(ticker) for ticker in tickers}
-    payloads = [portfolio_payload(portfolio, positions, quotes) for portfolio in portfolios]
+    payloads = [portfolio_payload(portfolio, positions, quotes, asset_types) for portfolio in portfolios]
     total = sum(portfolio["value"] for portfolio in payloads)
     asset_values: dict[str, float] = defaultdict(float)
+    type_values: dict[str, float] = defaultdict(float)
     for portfolio in payloads:
         for item in portfolio["positions"]:
             if item["market_value"] is not None:
                 asset_values[item["ticker"]] += item["market_value"]
+                type_values[item["asset_type"]] += item["market_value"]
     strategy_values: dict[str, float] = defaultdict(float)
     for portfolio in payloads:
         strategy_values[portfolio["strategy"]] += portfolio["value"]
@@ -376,7 +423,9 @@ def overview(user: User = Depends(require_user), db: Session = Depends(get_db)):
         "total_value": total,
         "portfolios": payloads,
         "assets": [{"name": key, "value": value} for key, value in sorted(asset_values.items())],
+        "asset_types": [{"name": key, "value": value} for key, value in sorted(type_values.items())],
         "strategies": [{"name": key, "value": value} for key, value in sorted(strategy_values.items())],
+        "asset_catalog": [{"ticker": ticker, "asset_type": asset_type} for ticker, asset_type in sorted(asset_types.items())],
         "quotes_unavailable": [ticker for ticker, quote in quotes.items() if quote is None],
     }
 
@@ -392,6 +441,30 @@ def create_portfolio(
     db.commit()
     db.refresh(portfolio)
     return {"id": portfolio.id, "name": portfolio.name, "strategy": portfolio.strategy}
+
+
+@app.delete("/api/portfolios/{portfolio_id}")
+def delete_portfolio(
+    portfolio_id: int,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    portfolio = owned_portfolio(db, user.id, portfolio_id)
+    db.execute(
+        delete(Transaction).where(
+            Transaction.user_id == user.id,
+            Transaction.portfolio_id == portfolio.id,
+        )
+    )
+    db.execute(
+        delete(Dividend).where(
+            Dividend.user_id == user.id,
+            Dividend.portfolio_id == portfolio.id,
+        )
+    )
+    db.delete(portfolio)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/transactions")
@@ -430,6 +503,13 @@ def create_transaction(
     available = positions.get((data.portfolio_id, data.ticker), {}).get("quantity", Decimal(0))
     if data.side == "SELL" and data.quantity > available:
         raise HTTPException(status_code=422, detail="No puedes vender más unidades de las que tienes")
+    asset = db.scalar(
+        select(Asset).where(Asset.user_id == user.id, Asset.ticker == data.ticker)
+    )
+    if asset is None:
+        db.add(Asset(user_id=user.id, ticker=data.ticker, asset_type=data.asset_type))
+    else:
+        asset.asset_type = data.asset_type
     transaction = Transaction(
         user_id=user.id,
         portfolio_id=data.portfolio_id,
@@ -474,6 +554,13 @@ def create_dividend(
     db: Session = Depends(get_db),
 ):
     owned_portfolio(db, user.id, data.portfolio_id)
+    if data.ticker not in open_tickers_for_portfolio(
+        user_transactions(db, user.id, data.portfolio_id), data.portfolio_id
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="El ticker debe tener una posición abierta en la cartera seleccionada",
+        )
     dividend = Dividend(
         user_id=user.id,
         portfolio_id=data.portfolio_id,

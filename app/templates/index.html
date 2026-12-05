@@ -76,18 +76,46 @@
             <article class="metric-card"><div class="metric-top"><span>ESTRATEGIAS</span><span class="metric-symbol soft">⌘</span></div><strong id="strategy-count">0</strong><small>Formas de invertir</small></article>
           </div>
           <div class="dashboard-grid">
-            <article class="panel performance-panel"><div class="panel-heading"><div><h2>Composición de cartera</h2><p>Distribución por activo y estrategia</p></div><select id="composition-type" class="select-compact"><option value="assets">Por activo</option><option value="strategies">Por estrategia</option></select></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="composition-chart"></canvas><div class="donut-center"><b id="donut-total">€ 0</b><small>valor total</small></div></div><div id="composition-legend" class="chart-legend"></div></div></article>
+            <article class="panel performance-panel"><div class="panel-heading"><div><h2>Composición de cartera</h2><p>Distribución por activo y estrategia</p></div><select id="composition-type" class="select-compact"><option value="assets">Por ticker</option><option value="asset_types">Por tipo de activo</option><option value="strategies">Por estrategia</option></select></div><div class="donut-wrap"><div class="donut-canvas"><canvas id="composition-chart"></canvas><div class="donut-center"><b id="donut-total">€ 0</b><small>valor total</small></div></div><div id="composition-legend" class="chart-legend"></div></div></article>
             <article class="panel portfolios-panel"><div class="panel-heading"><div><h2>Tus carteras</h2><p>El detalle de cada objetivo</p></div><button id="add-portfolio" class="small-link">＋ Nueva cartera</button></div><div id="portfolio-list" class="portfolio-list"></div><div id="empty-portfolios" class="empty-state hidden"><span>◫</span><b>Empieza creando tu primera cartera</b><button class="button button-accent" id="empty-create-portfolio">Crear cartera</button></div></article>
           </div>
-          <article id="selected-portfolio" class="panel portfolio-detail hidden"><div class="panel-heading"><div><span class="eyebrow">DETALLE DE CARTERA</span><h2 id="selected-title">Cartera</h2><p id="selected-strategy"></p></div><div class="detail-total"><small>VALOR ACTUAL</small><b id="selected-value"></b></div></div><div class="detail-grid"><div class="position-table-wrap"><h3>Posiciones</h3><div id="position-list"></div></div><div class="history-wrap"><div class="panel-heading"><h3>Evolución estimada</h3><select id="history-days" class="select-compact"><option value="90">3 meses</option><option value="180">6 meses</option><option value="365">1 año</option></select></div><div class="history-chart"><canvas id="history-chart"></canvas></div></div></div></article>
+          <article id="selected-portfolio" class="panel portfolio-detail hidden">
+            <div class="panel-heading"><div><span class="eyebrow">DETALLE DE CARTERA</span><h2 id="selected-title">Cartera</h2><p id="selected-strategy"></p></div><button id="delete-portfolio" class="button button-danger" type="button">Eliminar cartera</button></div>
+            <div class="portfolio-summary-grid">
+              <div class="portfolio-summary-card"><small>DINERO INVERTIDO</small><strong id="selected-invested">€ 0</strong><span>Coste de compra de las posiciones actuales</span></div>
+              <div class="portfolio-summary-card"><small>VALOR ACTUAL</small><strong id="selected-value">€ 0</strong><span>Suma del valor actual de tus activos</span></div>
+              <div class="portfolio-summary-card"><small>RENTABILIDAD NO REALIZADA</small><strong id="selected-gain">—</strong><span>Valor actual menos coste invertido</span></div>
+            </div>
+            <div class="detail-grid">
+              <div class="position-table-wrap"><h3>Posiciones</h3><div class="position-table-head"><span>ACTIVO / UNIDADES</span><span>PRECIO ACTUAL</span><span>VALOR TOTAL</span><span>VARIACIÓN</span></div><div id="position-list"></div></div>
+              <div class="history-wrap"><div class="panel-heading"><h3>Evolución del valor</h3><select id="history-days" class="select-compact"><option value="90">3 meses</option><option value="180">6 meses</option><option value="365">1 año</option></select></div><div class="history-chart"><canvas id="history-chart"></canvas></div></div>
+            </div>
+          </article>
         </section>
         <section id="page-transactions" class="page-section hidden">
           <div class="page-heading"><div><span class="eyebrow">ACTIVIDAD</span><h1>Movimientos <span>de inversión.</span></h1><p>Compras y ventas, siempre al día.</p></div><button class="button button-dark" id="new-transaction-page">＋ Añadir movimiento</button></div>
+          <article class="panel activity-timeline-panel">
+            <div class="panel-heading">
+              <div><h2>Línea temporal</h2><p>El intervalo filtra esta línea; la tabla inferior conserva todo el historial. Pasa el cursor por un punto para ver el detalle.</p></div>
+              <label class="timeline-range-control"><span>INTERVALO</span><select id="timeline-range" class="select-compact"><option value="1" selected>Último mes</option><option value="3">Últimos 3 meses</option><option value="6">Últimos 6 meses</option><option value="12">Último año</option><option value="all">Todo el historial</option><option value="custom">Personalizado</option></select></label>
+            </div>
+            <div id="timeline-custom-range" class="timeline-custom-range hidden">
+              <label>Desde <input id="timeline-from" type="date"></label>
+              <label>Hasta <input id="timeline-to" type="date"></label>
+            </div>
+            <p id="timeline-range-error" class="timeline-range-error hidden" role="alert"></p>
+            <div id="transaction-timeline" class="timeline-scroll" aria-label="Cronología de movimientos"></div>
+            <div id="timeline-tooltip" class="timeline-tooltip hidden" role="tooltip"></div>
+          </article>
           <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p id="transaction-count">Todos tus movimientos</p></div><div class="filters"><input id="filter-ticker" class="input-compact" placeholder="Filtrar ticker"><select id="filter-portfolio" class="select-compact"><option value="">Todas las carteras</option></select><select id="filter-side" class="select-compact"><option value="">Compra y venta</option><option value="BUY">Compras</option><option value="SELL">Ventas</option></select></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>TIPO</th><th>UNIDADES</th><th>PRECIO</th><th>TOTAL</th><th>FECHA</th></tr></thead><tbody id="transactions-body"></tbody></table></div><div id="transactions-empty" class="empty-state hidden">Aún no tienes movimientos registrados.</div></article>
         </section>
         <section id="page-dividends" class="page-section hidden">
           <div class="page-heading"><div><span class="eyebrow">INGRESOS PASIVOS</span><h1>Dividendos <span>que suman.</span></h1><p>Registra tus ingresos y descubre cómo crecen con el tiempo.</p></div><button class="button button-dark" id="new-dividend">＋ Añadir dividendo</button></div>
           <div class="metric-grid dividend-metrics"><article class="metric-card primary-metric"><div class="metric-top"><span>DIVIDENDOS REGISTRADOS</span><span class="metric-symbol">◉</span></div><strong id="dividend-total">€ 0</strong><small>Ingresos acumulados</small></article><article class="metric-card"><div class="metric-top"><span>PAGOS REGISTRADOS</span><span class="metric-symbol soft">↗</span></div><strong id="dividend-count">0</strong><small>Abonos en el historial</small></article></div>
+          <div class="dividend-chart-grid">
+            <article class="panel dividend-chart-panel"><div class="panel-heading"><div><h2>Dividendos por ticker</h2><p>Total cobrado por activo</p></div></div><div class="dividend-chart-area"><canvas id="dividend-ticker-chart" aria-label="Dividendos totales por ticker"></canvas><div id="dividend-ticker-empty" class="dividend-chart-empty hidden">Añade dividendos para ver el gráfico.</div></div></article>
+            <article class="panel dividend-chart-panel"><div class="panel-heading"><div><h2>Dividendos acumulados</h2><p>Evolución mensual de tus ingresos</p></div></div><div class="dividend-chart-area"><canvas id="dividend-cumulative-chart" aria-label="Dividendos acumulados a lo largo del tiempo"></canvas><div id="dividend-cumulative-empty" class="dividend-chart-empty hidden">Añade dividendos para ver la evolución.</div></div></article>
+          </div>
           <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de dividendos</h2><p>Todos tus ingresos por distribución</p></div><div class="filters"><input id="dividend-filter-ticker" class="input-compact" placeholder="Filtrar ticker"><select id="dividend-filter-portfolio" class="select-compact"><option value="">Todas las carteras</option></select></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>IMPORTE</th><th>FECHA DE COBRO</th><th>NOTAS</th></tr></thead><tbody id="dividends-body"></tbody></table></div><div id="dividends-empty" class="empty-state hidden">Todavía no has añadido dividendos.</div></article>
         </section>
       </main>

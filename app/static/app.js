@@ -10,6 +10,9 @@ let transactions = [];
 let dividends = [];
 let assetCategories = {};
 let timelineTransactionsByDate = new Map();
+let transactionEventsByDate = new Map();
+let transactionCalendarMonth = null;
+let selectedTransactionDate = null;
 let dividendEventsByDate = new Map();
 let filteredDividendRows = [];
 let dividendCalendarMonth = null;
@@ -651,6 +654,7 @@ function renderTransactions() {
     <tr><td>${esc(item.ticker)}</td><td>${esc(item.portfolio)}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${number(item.quantity)}</td><td>${money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td></tr>
   `).join("");
   renderTransactionTimeline(filterTimelineRange(rows), rows.length > 0);
+  renderTransactionCalendar(rows);
 }
 
 function localDateValue(value) {
@@ -782,6 +786,83 @@ function renderTransactionTimeline(rows, hasMovements) {
       }).join("")}
     </div>
   `;
+}
+
+function renderTransactionCalendar(rows) {
+  transactionEventsByDate = new Map();
+  rows.forEach((item) => {
+    if (!transactionEventsByDate.has(item.traded_at)) transactionEventsByDate.set(item.traded_at, []);
+    transactionEventsByDate.get(item.traded_at).push(item);
+  });
+  const latestDate = [...transactionEventsByDate.keys()].sort().at(-1);
+  if (latestDate) {
+    transactionCalendarMonth = latestDate.slice(0, 7);
+    selectedTransactionDate = latestDate;
+  } else if (!transactionCalendarMonth) {
+    const today = new Date();
+    transactionCalendarMonth = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+    selectedTransactionDate = null;
+  } else {
+    selectedTransactionDate = null;
+  }
+  renderTransactionCalendarGrid();
+  renderTransactionDayDetails(selectedTransactionDate);
+}
+
+function renderTransactionCalendarGrid() {
+  const [year, month] = transactionCalendarMonth.split("-").map(Number);
+  const monthDate = new Date(year, month - 1, 1);
+  $("#transaction-calendar-month").textContent = monthDate.toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+
+  const datesInMonth = [...transactionEventsByDate.keys()].filter((day) => day.startsWith(transactionCalendarMonth)).sort();
+  if (!selectedTransactionDate || !transactionEventsByDate.has(selectedTransactionDate) || !selectedTransactionDate.startsWith(transactionCalendarMonth)) {
+    selectedTransactionDate = datesInMonth.length ? datesInMonth[datesInMonth.length - 1] : null;
+  }
+
+  const firstDayOffset = (monthDate.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const cellCount = Math.ceil((firstDayOffset + daysInMonth) / 7) * 7;
+  const cells = [];
+  for (let index = 0; index < cellCount; index += 1) {
+    const dayNumber = index - firstDayOffset + 1;
+    if (dayNumber < 1 || dayNumber > daysInMonth) {
+      cells.push('<div class="dividend-calendar-day transaction-calendar-day is-outside" aria-hidden="true"></div>');
+      continue;
+    }
+
+    const day = `${transactionCalendarMonth}-${String(dayNumber).padStart(2, "0")}`;
+    const items = transactionEventsByDate.get(day);
+    const dayNumberMarkup = `<span class="dividend-calendar-number">${dayNumber}</span>`;
+    if (!items) {
+      cells.push(`<div class="dividend-calendar-day transaction-calendar-day" role="gridcell">${dayNumberMarkup}</div>`);
+      continue;
+    }
+    const countLabel = `${items.length} ${items.length === 1 ? "movimiento" : "movimientos"}`;
+    cells.push(`<button type="button" class="dividend-calendar-day transaction-calendar-day has-transactions${day === selectedTransactionDate ? " is-selected" : ""}" role="gridcell" aria-pressed="${day === selectedTransactionDate}" aria-label="${esc(formatDate(day))}: ${countLabel}" data-transaction-date="${esc(day)}">${dayNumberMarkup}<span class="dividend-calendar-count">${countLabel}</span></button>`);
+  }
+  $("#transaction-calendar-grid").innerHTML = cells.join("");
+}
+
+function renderTransactionDayDetails(day) {
+  const panel = $("#transaction-day-details");
+  const items = day ? transactionEventsByDate.get(day) || [] : [];
+  if (!items.length) {
+    panel.innerHTML = "";
+    panel.classList.add("hidden");
+    return;
+  }
+
+  panel.classList.remove("hidden");
+  panel.innerHTML = `<div class="dividend-day-details-heading"><strong>${esc(formatDate(day))}</strong><b>${items.length} ${items.length === 1 ? "movimiento" : "movimientos"}</b></div><ul>${items.map((item) => `<li><span><b>${esc(item.ticker)} · ${item.side === "BUY" ? "Compra" : "Venta"}</b><small>${esc(item.portfolio)} · ${number(item.quantity)} ${Number(item.quantity) === 1 ? "unidad" : "unidades"} × ${money(item.price)}</small></span><strong>${money(item.total)}</strong></li>`).join("")}</ul>`;
+}
+
+function moveTransactionCalendarMonth(offset) {
+  const [year, month] = transactionCalendarMonth.split("-").map(Number);
+  const nextMonth = new Date(year, month - 1 + offset, 1);
+  transactionCalendarMonth = `${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, "0")}`;
+  selectedTransactionDate = null;
+  renderTransactionCalendarGrid();
+  renderTransactionDayDetails(selectedTransactionDate);
 }
 
 function renderDividends() {
@@ -1212,10 +1293,19 @@ transactionTimeline.addEventListener("pointerover", (event) => {
   if (button && !button.contains(event.relatedTarget)) revealTimelineTransaction(event);
 });
 transactionTimeline.addEventListener("click", (event) => {
-  if (!event.target.closest("[data-show-all-timeline]")) return;
-  $("#timeline-range").value = "all";
-  $("#timeline-custom-range").classList.add("hidden");
-  renderTransactions();
+  const timelineButton = event.target.closest("[data-timeline-date]");
+  if (timelineButton) {
+    selectedTransactionDate = timelineButton.dataset.timelineDate;
+    transactionCalendarMonth = selectedTransactionDate.slice(0, 7);
+    renderTransactionCalendarGrid();
+    renderTransactionDayDetails(selectedTransactionDate);
+    return;
+  }
+  if (event.target.closest("[data-show-all-timeline]")) {
+    $("#timeline-range").value = "all";
+    $("#timeline-custom-range").classList.add("hidden");
+    renderTransactions();
+  }
 });
 transactionTimeline.addEventListener("pointerout", (event) => {
   const button = event.target.closest("[data-timeline-date]");
@@ -1230,6 +1320,15 @@ window.addEventListener("resize", hideTimelineTooltip);
 $("#filter-ticker").addEventListener("input", renderTransactions);
 $("#filter-portfolio").addEventListener("change", renderTransactions);
 $("#filter-side").addEventListener("change", renderTransactions);
+$("#transaction-calendar-prev").addEventListener("click", () => moveTransactionCalendarMonth(-1));
+$("#transaction-calendar-next").addEventListener("click", () => moveTransactionCalendarMonth(1));
+$("#transaction-calendar-grid").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-transaction-date]");
+  if (!button) return;
+  selectedTransactionDate = button.dataset.transactionDate;
+  renderTransactionCalendarGrid();
+  renderTransactionDayDetails(selectedTransactionDate);
+});
 $("#dividend-filter-ticker").addEventListener("input", renderDividends);
 $("#dividend-filter-portfolio").addEventListener("change", renderDividends);
 $("#dividend-calendar-prev").addEventListener("click", () => moveDividendCalendarMonth(-1));

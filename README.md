@@ -109,6 +109,7 @@ Sal de la consola con `\q`. Las contraseñas de los usuarios se guardan como has
 - Eliminación de posiciones por cartera con confirmación; borra sus movimientos y dividendos, sin afectar a otras carteras.
 - Registro de compras y ventas, con clasificación de cada ticker como acción, ETF, fondo o alternativo, precio medio ponderado de compra, posiciones abiertas y validación de unidades disponibles al vender.
 - Los dividendos solo se pueden registrar para un ticker con una posición abierta en la cartera elegida.
+- La página de movimientos incluye filtros por ticker, cartera y tipo de operación, una línea temporal y un calendario mensual navegable con los detalles de cada día.
 - La página de dividendos incluye una línea temporal agrupada por fecha, un calendario mensual navegable con los importes y detalles de cada cobro, y filtros compartidos por ticker y cartera.
 - Al seleccionar una cartera en el lateral, el resumen, los movimientos y los dividendos quedan limitados a ella; el encabezado permite volver a la vista conjunta.
 - Resumen con gráficos simultáneos por tipo de activo y ticker; en la vista global también muestra la distribución por tipo de cartera. Al seleccionar una cartera, los gráficos se limitan a ella. Incluye evolución histórica estimada e historial filtrable de movimientos y dividendos.

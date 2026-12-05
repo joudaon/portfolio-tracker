@@ -110,7 +110,7 @@ footer { display: flex; align-items: center; justify-content: space-between; max
 .dividend-chart-empty { display: grid; height: 100%; place-items: center; color: #879188; text-align: center; font-size: 11px; }
 @media (max-width: 950px) { .dividend-chart-grid { grid-template-columns: 1fr; } }
 @media (max-width: 680px) { .dividend-chart-panel { padding: 15px; }.dividend-chart-area { height: 225px; } }
-.dividend-filter-toolbar { margin-bottom: 13px; }
+.dividend-filter-toolbar, .transaction-filter-toolbar { margin-bottom: 13px; }
 .dividend-history-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 13px; margin-bottom: 14px; }
 .dividend-timeline-panel, .dividend-calendar-panel { min-width: 0; padding: 19px; }
 .dividend-timeline-panel .timeline-scroll { margin-top: 10px; }
@@ -407,3 +407,14 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .button-danger { border-color: #69433b; background: #352522; color: #f0b2a3; }
 :root.dark-theme .app-loading { background: #111713e8; }
 :root.dark-theme .composition-toolbar { color: #a4b0a7; }
+.transaction-history-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 13px; margin-bottom: 14px; }
+.transaction-history-grid .activity-timeline-panel { min-width: 0; margin-bottom: 0; }
+.transaction-calendar-panel { min-width: 0; padding: 19px; }
+.dividend-calendar-day.has-transactions { border-color: #e4ecd9; background: #f8fbf3; }
+.dividend-calendar-day.has-transactions:hover { border-color: #d3dfc5; background: #fbfcf9; }
+.dividend-calendar-day.has-transactions.is-selected { border-color: #a7c77f; background: #f1f7e9; box-shadow: inset 0 0 0 1px #a7c77f; }
+:root.dark-theme .dividend-calendar-day.has-transactions { border-color: #3d4d37; background: #202c20; }
+:root.dark-theme .dividend-calendar-day.has-transactions:hover { border-color: #607654; background: #29382c; }
+:root.dark-theme .dividend-calendar-day.has-transactions.is-selected { border-color: #8aa66d; background: #2a3928; }
+@media (max-width: 950px) { .transaction-history-grid { grid-template-columns: 1fr; } }
+@media (max-width: 680px) { .transaction-calendar-panel { padding: 15px; } }

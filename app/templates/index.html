@@ -109,20 +109,32 @@
         </section>
         <section id="page-transactions" class="page-section hidden">
           <div class="page-heading"><div><span class="eyebrow">ACTIVIDAD</span><h1>Movimientos <span>de inversión.</span></h1><p>Compras y ventas, siempre al día.</p></div><button class="button button-dark" id="new-transaction-page">＋ Añadir movimiento</button></div>
-          <article class="panel activity-timeline-panel">
-            <div class="panel-heading">
-              <div><h2>Línea temporal</h2><p>El intervalo filtra esta línea; la tabla inferior conserva todo el historial. Pasa el cursor por un punto para ver el detalle.</p></div>
-              <label class="timeline-range-control"><span>INTERVALO</span><select id="timeline-range" class="select-compact"><option value="1" selected>Último mes</option><option value="3">Últimos 3 meses</option><option value="6">Últimos 6 meses</option><option value="12">Último año</option><option value="all">Todo el historial</option><option value="custom">Personalizado</option></select></label>
-            </div>
-            <div id="timeline-custom-range" class="timeline-custom-range hidden">
-              <label>Desde <input id="timeline-from" type="date"></label>
-              <label>Hasta <input id="timeline-to" type="date"></label>
-            </div>
-            <p id="timeline-range-error" class="timeline-range-error hidden" role="alert"></p>
-            <div id="transaction-timeline" class="timeline-scroll" aria-label="Cronología de movimientos"></div>
-            <div id="timeline-tooltip" class="timeline-tooltip hidden" role="tooltip"></div>
-          </article>
-          <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p id="transaction-count">Todos tus movimientos</p></div><div class="filters"><input id="filter-ticker" class="input-compact" placeholder="Filtrar ticker"><select id="filter-portfolio" class="select-compact"><option value="">Todas las carteras</option></select><select id="filter-side" class="select-compact"><option value="">Compra y venta</option><option value="BUY">Compras</option><option value="SELL">Ventas</option></select></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>TIPO</th><th>UNIDADES</th><th>PRECIO</th><th>TOTAL</th><th>FECHA</th></tr></thead><tbody id="transactions-body"></tbody></table></div><div id="transactions-empty" class="empty-state hidden">Aún no tienes movimientos registrados.</div></article>
+          <article class="panel table-toolbar transaction-filter-toolbar"><div><h2>Explorar movimientos</h2><p>Filtra el calendario, la línea temporal y el historial</p></div><div class="filters"><input id="filter-ticker" class="input-compact" placeholder="Filtrar ticker" aria-label="Filtrar movimientos por ticker"><select id="filter-portfolio" class="select-compact" aria-label="Filtrar movimientos por cartera"><option value="">Todas las carteras</option></select><select id="filter-side" class="select-compact" aria-label="Filtrar movimientos por operación"><option value="">Compra y venta</option><option value="BUY">Compras</option><option value="SELL">Ventas</option></select></div></article>
+          <section class="transaction-history-grid" aria-label="Cronología y calendario de movimientos">
+            <article class="panel activity-timeline-panel">
+              <div class="panel-heading">
+                <div><h2>Línea temporal</h2><p>El intervalo filtra esta línea; la tabla inferior conserva todo el historial. Pasa el cursor por un punto para ver el detalle.</p></div>
+                <label class="timeline-range-control"><span>INTERVALO</span><select id="timeline-range" class="select-compact"><option value="1" selected>Último mes</option><option value="3">Últimos 3 meses</option><option value="6">Últimos 6 meses</option><option value="12">Último año</option><option value="all">Todo el historial</option><option value="custom">Personalizado</option></select></label>
+              </div>
+              <div id="timeline-custom-range" class="timeline-custom-range hidden">
+                <label>Desde <input id="timeline-from" type="date"></label>
+                <label>Hasta <input id="timeline-to" type="date"></label>
+              </div>
+              <p id="timeline-range-error" class="timeline-range-error hidden" role="alert"></p>
+              <div id="transaction-timeline" class="timeline-scroll" aria-label="Cronología de movimientos"></div>
+              <div id="timeline-tooltip" class="timeline-tooltip hidden" role="tooltip"></div>
+            </article>
+            <article class="panel transaction-calendar-panel">
+              <div class="panel-heading">
+                <div><h2>Calendario de movimientos</h2><p>Selecciona un día para consultar sus operaciones</p></div>
+                <div class="dividend-calendar-nav"><button id="transaction-calendar-prev" type="button" aria-label="Mes anterior">‹</button><span id="transaction-calendar-month"></span><button id="transaction-calendar-next" type="button" aria-label="Mes siguiente">›</button></div>
+              </div>
+              <div class="dividend-calendar-weekdays" aria-hidden="true"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+              <div id="transaction-calendar-grid" class="dividend-calendar-grid" role="grid" aria-label="Calendario mensual de movimientos"></div>
+              <div id="transaction-day-details" class="dividend-day-details hidden" aria-live="polite"></div>
+            </article>
+          </section>
+          <article class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p id="transaction-count">Todos tus movimientos</p></div></div><div class="table-scroll"><table><thead><tr><th>ACTIVO</th><th>CARTERA</th><th>TIPO</th><th>UNIDADES</th><th>PRECIO</th><th>TOTAL</th><th>FECHA</th></tr></thead><tbody id="transactions-body"></tbody></table></div><div id="transactions-empty" class="empty-state hidden">Aún no tienes movimientos registrados.</div></article>
         </section>
         <section id="page-dividends" class="page-section hidden">
           <div class="page-heading"><div><span class="eyebrow">INGRESOS PASIVOS</span><h1>Dividendos <span>que suman.</span></h1><p>Registra tus ingresos y descubre cómo crecen con el tiempo.</p></div><button class="button button-dark" id="new-dividend">＋ Añadir dividendo</button></div>

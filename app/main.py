@@ -83,6 +83,27 @@ class Asset(Base):
     asset_type: Mapped[str] = mapped_column(String(20), default="accion")
 
 
+class MarketQuote(Base):
+    __tablename__ = "market_quotes"
+
+    ticker: Mapped[str] = mapped_column(String(20), primary_key=True)
+    price_eur: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class MarketPriceHistory(Base):
+    __tablename__ = "market_price_history"
+
+    ticker: Mapped[str] = mapped_column(String(20), primary_key=True)
+    price_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    price_eur: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class Transaction(Base):
     __tablename__ = "transactions"
 
@@ -239,6 +260,11 @@ def open_tickers_for_portfolio(transactions: list[Transaction], portfolio_id: in
 _quote_cache: dict[str, tuple[float, float | None]] = {}
 _quote_lock = threading.Lock()
 QUOTE_CACHE_SECONDS = 300
+_history_cache: dict[
+    tuple[str, str], tuple[float, dict[date, float], bool]
+] = {}
+HISTORY_CACHE_SECONDS = 1800
+HISTORY_EMPTY_CACHE_SECONDS = 300
 
 
 def history_in_euros(ticker: str, period: str) -> dict[date, float]:
@@ -292,15 +318,132 @@ def current_quote(ticker: str) -> float | None:
     return price
 
 
+def resolve_market_quotes(
+    tickers: list[str], db: Session
+) -> tuple[dict[str, float | None], list[str]]:
+    stored_quotes = {
+        quote.ticker: quote
+        for quote in db.scalars(
+            select(MarketQuote).where(MarketQuote.ticker.in_(tickers))
+        )
+    }
+    quotes: dict[str, float | None] = {}
+    stale_tickers = []
+    now = datetime.now(timezone.utc)
+
+    for ticker in tickers:
+        price = current_quote(ticker)
+        stored_quote = stored_quotes.get(ticker)
+        if price is not None:
+            quotes[ticker] = price
+            if stored_quote is None:
+                db.add(MarketQuote(
+                    ticker=ticker,
+                    price_eur=Decimal(str(price)),
+                    updated_at=now,
+                ))
+            else:
+                stored_quote.price_eur = Decimal(str(price))
+                stored_quote.updated_at = now
+        elif stored_quote is not None:
+            quotes[ticker] = float(stored_quote.price_eur)
+            stale_tickers.append(ticker)
+        else:
+            quotes[ticker] = None
+
+    db.flush()
+    return quotes, stale_tickers
+
+
+def resolve_market_history(
+    ticker: str,
+    period: str,
+    start: date,
+    end: date,
+    db: Session,
+) -> tuple[dict[date, float], bool]:
+    key = (ticker, period)
+    now = time.monotonic()
+    with _quote_lock:
+        cached = _history_cache.get(key)
+        cache_ttl = (
+            HISTORY_CACHE_SECONDS if cached and cached[1]
+            else HISTORY_EMPTY_CACHE_SECONDS
+        )
+        if cached and now - cached[0] < cache_ttl:
+            return (
+                {
+                    day: price for day, price in cached[1].items()
+                    if start - timedelta(days=15) <= day <= end
+                },
+                cached[2],
+            )
+
+    fetched = {}
+    try:
+        fetched = history_in_euros(ticker, period)
+    except Exception as error:
+        logger.warning("No se pudo obtener el histórico de %s: %s", ticker, error)
+
+    if fetched:
+        updated_at = datetime.now(timezone.utc)
+        saved_history = {
+            row.price_date: row
+            for row in db.scalars(
+                select(MarketPriceHistory).where(
+                    MarketPriceHistory.ticker == ticker,
+                    MarketPriceHistory.price_date.in_(fetched),
+                )
+            )
+        }
+        for day, price in fetched.items():
+            saved = saved_history.get(day)
+            if saved is None:
+                db.add(MarketPriceHistory(
+                    ticker=ticker,
+                    price_date=day,
+                    price_eur=Decimal(str(price)),
+                    updated_at=updated_at,
+                ))
+            else:
+                saved.price_eur = Decimal(str(price))
+                saved.updated_at = updated_at
+        db.flush()
+
+    stored = {
+        row.price_date: float(row.price_eur)
+        for row in db.scalars(
+            select(MarketPriceHistory).where(
+                MarketPriceHistory.ticker == ticker,
+                MarketPriceHistory.price_date >= start - timedelta(days=15),
+                MarketPriceHistory.price_date <= end,
+            )
+        )
+    }
+    history = {**stored, **fetched}
+    stale = any(day not in fetched for day in stored if start <= day <= end)
+    with _quote_lock:
+        _history_cache[key] = (now, history, stale)
+    return (
+        {
+            day: price for day, price in history.items()
+            if start - timedelta(days=15) <= day <= end
+        },
+        stale,
+    )
+
+
 def portfolio_payload(
     portfolio: Portfolio,
     positions: dict,
     quotes: dict[str, float | None],
     asset_types: dict[str, str],
+    dividends_received: float = 0.0,
 ) -> dict:
     items = []
     total = 0.0
     invested = 0.0
+    priced_invested = 0.0
     for (portfolio_id, ticker), position in positions.items():
         if portfolio_id != portfolio.id:
             continue
@@ -311,6 +454,7 @@ def portfolio_payload(
         invested += quantity * average_cost
         if market_value is not None:
             total += market_value
+            priced_invested += quantity * average_cost
         items.append({
             "ticker": ticker,
             "asset_type": asset_types.get(ticker, "accion"),
@@ -324,6 +468,18 @@ def portfolio_payload(
             ),
         })
     quotes_complete = all(item["market_value"] is not None for item in items)
+    unrealized_gain = (
+        total - priced_invested
+        if quotes_complete or priced_invested > 0 else None
+    )
+    unrealized_gain_percent = (
+        unrealized_gain / priced_invested * 100
+        if unrealized_gain is not None and priced_invested > 0 else None
+    )
+    total_return = (
+        unrealized_gain + dividends_received
+        if unrealized_gain is not None else None
+    )
     return {
         "id": portfolio.id,
         "name": portfolio.name,
@@ -331,7 +487,15 @@ def portfolio_payload(
         "currency": portfolio.currency,
         "value": total,
         "invested_value": invested,
-        "unrealized_gain": total - invested if quotes_complete else None,
+        "unrealized_gain": unrealized_gain,
+        "unrealized_gain_percent": unrealized_gain_percent,
+        "dividends_received": dividends_received,
+        "total_return": total_return,
+        "total_return_percent": (
+            total_return / invested * 100
+            if total_return is not None and invested > 0 else None
+        ),
+        "profitability_complete": quotes_complete,
         "positions": items,
     }
 
@@ -406,8 +570,23 @@ def overview(user: User = Depends(require_user), db: Session = Depends(get_db)):
         for asset in db.scalars(select(Asset).where(Asset.user_id == user.id))
     }
     tickers = sorted({ticker for _, ticker in positions})
-    quotes = {ticker: current_quote(ticker) for ticker in tickers}
-    payloads = [portfolio_payload(portfolio, positions, quotes, asset_types) for portfolio in portfolios]
+    quotes, stale_tickers = resolve_market_quotes(tickers, db)
+    db.commit()
+    dividends_received_by_portfolio: dict[int, float] = defaultdict(float)
+    for portfolio_id, amount in db.execute(
+        select(Dividend.portfolio_id, Dividend.amount).where(Dividend.user_id == user.id)
+    ):
+        dividends_received_by_portfolio[portfolio_id] += float(amount)
+    payloads = [
+        portfolio_payload(
+            portfolio,
+            positions,
+            quotes,
+            asset_types,
+            dividends_received_by_portfolio[portfolio.id],
+        )
+        for portfolio in portfolios
+    ]
     total = sum(portfolio["value"] for portfolio in payloads)
     asset_values: dict[str, float] = defaultdict(float)
     type_values: dict[str, float] = defaultdict(float)
@@ -427,6 +606,7 @@ def overview(user: User = Depends(require_user), db: Session = Depends(get_db)):
         "strategies": [{"name": key, "value": value} for key, value in sorted(strategy_values.items())],
         "asset_catalog": [{"ticker": ticker, "asset_type": asset_type} for ticker, asset_type in sorted(asset_types.items())],
         "quotes_unavailable": [ticker for ticker, quote in quotes.items() if quote is None],
+        "quotes_stale": stale_tickers,
     }
 
 
@@ -463,6 +643,63 @@ def delete_portfolio(
         )
     )
     db.delete(portfolio)
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/portfolios/{portfolio_id}/positions/{ticker}")
+def delete_position(
+    portfolio_id: int,
+    ticker: str,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    portfolio = owned_portfolio(db, user.id, portfolio_id)
+    ticker = ticker.strip().upper()
+    if not ticker or len(ticker) > 20:
+        raise HTTPException(status_code=422, detail="El ticker no es válido")
+
+    transaction_exists = db.scalar(
+        select(Transaction.id)
+        .where(
+            Transaction.user_id == user.id,
+            Transaction.portfolio_id == portfolio.id,
+            Transaction.ticker == ticker,
+        )
+        .limit(1)
+    )
+    if transaction_exists is None:
+        raise HTTPException(status_code=404, detail="No se encontró esa posición")
+
+    db.execute(
+        delete(Transaction).where(
+            Transaction.user_id == user.id,
+            Transaction.portfolio_id == portfolio.id,
+            Transaction.ticker == ticker,
+        )
+    )
+    db.execute(
+        delete(Dividend).where(
+            Dividend.user_id == user.id,
+            Dividend.portfolio_id == portfolio.id,
+            Dividend.ticker == ticker,
+        )
+    )
+
+    remaining_history = db.scalar(
+        select(Transaction.id)
+        .where(Transaction.user_id == user.id, Transaction.ticker == ticker)
+        .limit(1)
+    ) or db.scalar(
+        select(Dividend.id)
+        .where(Dividend.user_id == user.id, Dividend.ticker == ticker)
+        .limit(1)
+    )
+    if remaining_history is None:
+        db.execute(
+            delete(Asset).where(Asset.user_id == user.id, Asset.ticker == ticker)
+        )
+
     db.commit()
     return {"ok": True}
 
@@ -591,16 +828,25 @@ def portfolio_history(
     end = date.today()
     start = end - timedelta(days=days)
     histories: dict[str, dict[date, float]] = {}
+    stale_tickers = []
+    unavailable_tickers = []
     for ticker in tickers:
-        try:
-            histories[ticker] = history_in_euros(ticker, f"{days + 15}d")
-        except Exception as error:
-            logger.warning("No se pudo obtener el histórico de %s: %s", ticker, error)
-            histories[ticker] = {}
+        histories[ticker], stale = resolve_market_history(
+            ticker, f"{days + 15}d", start, end, db
+        )
+        if stale:
+            stale_tickers.append(ticker)
+        if not histories[ticker]:
+            unavailable_tickers.append(ticker)
 
+    db.commit()
     dates = sorted({day for history in histories.values() for day in history if start <= day <= end})
     if not dates:
-        return {"points": []}
+        return {
+            "points": [],
+            "stale_tickers": stale_tickers,
+            "unavailable_tickers": unavailable_tickers,
+        }
     points = []
     for day in dates:
         value = 0.0
@@ -614,4 +860,8 @@ def portfolio_history(
             if quantity > 0 and prior_dates:
                 value += quantity * history[max(prior_dates)]
         points.append({"date": day.isoformat(), "value": value})
-    return {"points": points}
+    return {
+        "points": points,
+        "stale_tickers": stale_tickers,
+        "unavailable_tickers": unavailable_tickers,
+    }

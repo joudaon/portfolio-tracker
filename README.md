@@ -106,16 +106,19 @@ Sal de la consola con `\q`. Las contraseñas de los usuarios se guardan como has
 - Registro e inicio de sesión con contraseñas de al menos 8 caracteres; las contraseñas se almacenan con hash Argon2id y nunca en texto claro.
 - Carteras independientes por usuario, con su estrategia (por ejemplo, largo plazo, dividendos o fondos de acumulación).
 - Eliminación de carteras con confirmación; al borrarlas también se eliminan sus movimientos y dividendos asociados.
+- Eliminación de posiciones por cartera con confirmación; borra sus movimientos y dividendos, sin afectar a otras carteras.
 - Registro de compras y ventas, con clasificación de cada ticker como acción, ETF, fondo o alternativo, precio medio ponderado de compra, posiciones abiertas y validación de unidades disponibles al vender.
 - Los dividendos solo se pueden registrar para un ticker con una posición abierta en la cartera elegida.
+- La página de dividendos incluye una línea temporal agrupada por fecha, un calendario mensual navegable con los importes y detalles de cada cobro, y filtros compartidos por ticker y cartera.
 - Resumen consolidado, composición por ticker, tipo de activo o estrategia, evolución histórica estimada de una cartera e historial filtrable de movimientos y dividendos.
 - Línea temporal de movimientos con intervalos predefinidos o personalizados y detalle emergente al pasar el cursor.
 - Detalle de cartera con el coste de las posiciones abiertas, su precio y valor de mercado actuales, y la rentabilidad no realizada estimada.
-- Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos para evitar consultas repetidas. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
+- Vista de posiciones por cartera, con el historial desplegable de compras para cada activo abierto.
+- Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos y la última cotización válida y los precios históricos diarios se conservan en PostgreSQL para usarlos si Yahoo Finance no responde. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
 
 Introduce precios de compra y dividendos en EUR. Los precios dependen de la disponibilidad de Yahoo Finance, pueden tener retraso o no estar disponibles para ciertos símbolos, y las consultas pueden limitarse temporalmente. El valor de cartera suma las posiciones abiertas a precio de mercado; no incluye efectivo ni impuestos. La serie histórica es una estimación con precios de cierre ajustados y operaciones registradas, no un extracto contable.
 
-El dinero invertido en el detalle de una cartera es la cantidad que aún mantienes de cada activo multiplicada por su precio medio ponderado de compra; una venta reduce ese coste junto con las unidades. La rentabilidad mostrada compara ese coste con el valor actual de mercado y no incluye ganancias o pérdidas ya realizadas por ventas. Si falta alguna cotización, el coste invertido sigue disponible, pero la rentabilidad no realizada se muestra como desconocida.
+El dinero invertido en el detalle de una cartera es la cantidad que aún mantienes de cada activo multiplicada por su precio medio ponderado de compra; una venta reduce ese coste junto con las unidades. El detalle muestra la revalorización frente al coste de compra y la rentabilidad acumulada al sumar los dividendos registrados. Ambas incluyen importe y porcentaje; la primera usa el coste de las posiciones cotizadas y la segunda el coste de las posiciones abiertas. No incluyen ganancias o pérdidas ya realizadas por ventas. Si falta alguna cotización, la revalorización se calcula parcialmente solo con las posiciones cotizadas y se indica en pantalla; si no hay ninguna cotización disponible, la revalorización queda como desconocida.
 
 ## Configuración
 

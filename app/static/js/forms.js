@@ -508,6 +508,9 @@ bindCalendarDayTooltip(
 $("#filter-ticker").addEventListener("input", renderTransactions);
 $("#filter-portfolio").addEventListener("change", renderTransactions);
 $("#filter-side").addEventListener("change", renderTransactions);
+$("#export-movements-csv").addEventListener("click", () => exportMovementRows("csv"));
+$("#export-movements-html").addEventListener("click", () => exportMovementRows("html"));
+$("#export-movements-pdf").addEventListener("click", () => exportMovementRows("pdf"));
 $("#transaction-calendar-prev").addEventListener("click", () => moveTransactionCalendarMonth(-1));
 $("#transaction-calendar-next").addEventListener("click", () => moveTransactionCalendarMonth(1));
 $("#transaction-calendar-grid").addEventListener("click", (event) => {

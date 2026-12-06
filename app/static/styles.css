@@ -116,6 +116,8 @@ footer { display: flex; align-items: center; justify-content: space-between; max
 @media (max-width: 950px) { .dividend-chart-grid { grid-template-columns: 1fr; } }
 @media (max-width: 680px) { .dividend-chart-panel { padding: 15px; }.dividend-chart-area { height: 225px; } }
 .dividend-filter-toolbar, .transaction-filter-toolbar { margin-bottom: 13px; }
+.movement-export-actions { display: flex; align-items: center; gap: 7px; color: #78837b; font-size: 10px; white-space: nowrap; }
+.movement-export-actions .small-link { padding: 7px 10px; }
 .dividend-history-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin-bottom: 14px; }
 .dividend-timeline-panel, .dividend-calendar-panel { min-width: 0; padding: 19px; }
 .analysis-search { display: grid; gap: 8px; margin-bottom: 12px; padding: 16px; }

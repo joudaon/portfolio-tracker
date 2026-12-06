@@ -1,28 +1,12 @@
-function renderTransactions() {
+function getFilteredMovementRows() {
   const ticker = $("#filter-ticker").value.trim().toUpperCase();
-  const scopedPortfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
-  $("#transactions-title").innerHTML = scopedPortfolio
-    ? `Movimientos <span>de ${esc(scopedPortfolio.name)}.</span>`
-    : "Movimientos <span>de inversión.</span>";
-  $("#transactions-description").textContent = scopedPortfolio
-    ? `Compras, ventas y dividendos registrados en ${scopedPortfolio.name}.`
-    : "Compras, ventas y dividendos, siempre al día.";
   const portfolio = selectedPortfolioId ? String(selectedPortfolioId) : $("#filter-portfolio").value;
   const side = $("#filter-side").value;
-  const filterKey = JSON.stringify([
-    ticker,
-    portfolio,
-    side,
-    $("#timeline-range").value,
-    $("#timeline-from").value,
-    $("#timeline-to").value,
-  ]);
-  if (filterKey !== transactionTimelineFilterKey) transactionTimelinePage = 0;
-  transactionTimelineFilterKey = filterKey;
   const matchesFilters = (item) =>
     item.ticker.includes(ticker)
     && (!portfolio || String(item.portfolio_id) === portfolio);
-  const rows = [
+
+  return [
     ...transactions
       .filter((item) => matchesFilters(item) && side !== "DIVIDEND" && (!side || item.side === side))
       .map((item) => ({ ...item, isDividend: false })),
@@ -40,6 +24,140 @@ function renderTransactions() {
   ].sort((left, right) =>
     right.traded_at.localeCompare(left.traded_at) || right.id - left.id
   );
+}
+
+function movementExportValues(item) {
+  return [
+    item.traded_at,
+    item.ticker,
+    item.portfolio,
+    item.bank || "",
+    item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta",
+    item.isDividend ? "" : item.quantity,
+    item.isDividend ? "" : item.price,
+    item.total,
+    item.isDividend ? item.notes || "" : "",
+  ];
+}
+
+function movementExportHtml(rows) {
+  const headers = ["Fecha", "Ticker", "Cartera", "Banco", "Tipo", "Unidades", "Precio unitario", "Importe total", "Notas"];
+  const tableRows = rows.map((item) => {
+    const values = movementExportValues(item);
+    values[0] = formatDate(item.traded_at);
+    values[5] = item.isDividend ? "—" : number(item.quantity);
+    values[6] = item.isDividend ? "—" : money(item.price);
+    values[7] = money(item.total);
+    return `<tr>${values.map((value) => `<td>${esc(value ?? "—")}</td>`).join("")}</tr>`;
+  }).join("");
+  const exportedAt = new Date().toLocaleString("es-ES");
+
+  return `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Historial de movimientos</title>
+  <style>
+    body{font:14px Arial,sans-serif;color:#26332a;margin:32px}
+    h1{font-size:22px;margin:0 0 8px}
+    p{color:#66736a;font-size:12px;margin:0 0 20px}
+    table{width:100%;border-collapse:collapse;font-size:11px}
+    th,td{padding:9px 8px;border:1px solid #dfe5dc;text-align:left}
+    th{background:#f1f5ed;color:#49584b}
+    tr{break-inside:avoid}
+    @media print{body{margin:12mm}thead{display:table-header-group}}
+  </style>
+</head>
+<body>
+  <h1>Historial de movimientos</h1>
+  <p>${rows.length} ${rows.length === 1 ? "movimiento" : "movimientos"} · Exportado el ${esc(exportedAt)}</p>
+  <table><thead><tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr></thead><tbody>${tableRows}</tbody></table>
+</body>
+</html>`;
+}
+
+function movementExportCsv(rows) {
+  const headers = ["Fecha", "Ticker", "Cartera", "Banco", "Tipo", "Unidades", "Precio unitario (EUR)", "Importe total (EUR)", "Notas"];
+  const csvCell = (value) => {
+    const text = String(value ?? "");
+    const safeText = /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replaceAll('"', '""')}"`;
+  };
+  const csvRows = rows.map(movementExportValues);
+  return `\uFEFF${[headers, ...csvRows].map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
+}
+
+function downloadMovementFile(content, type, extension) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `movimientos-${new Date().toISOString().slice(0, 10)}.${extension}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportMovementRows(format) {
+  const rows = getFilteredMovementRows();
+  if (!rows.length) {
+    showToast("No hay movimientos que coincidan con los filtros seleccionados.", true);
+    return;
+  }
+
+  if (format === "csv") {
+    downloadMovementFile(
+      movementExportCsv(rows),
+      "text/csv;charset=utf-8",
+      "csv",
+    );
+    return;
+  }
+
+  const html = movementExportHtml(rows);
+  if (format === "html") {
+    downloadMovementFile(html, "text/html;charset=utf-8", "html");
+    return;
+  }
+
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) {
+    showToast("El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para exportar a PDF.", true);
+    return;
+  }
+  printWindow.opener = null;
+  printWindow.document.open();
+  printWindow.document.write(html);
+  printWindow.document.close();
+  setTimeout(() => {
+    if (!printWindow.closed) {
+      printWindow.focus();
+      printWindow.print();
+    }
+  }, 250);
+}
+
+function renderTransactions() {
+  const scopedPortfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
+  $("#transactions-title").innerHTML = scopedPortfolio
+    ? `Movimientos <span>de ${esc(scopedPortfolio.name)}.</span>`
+    : "Movimientos <span>de inversión.</span>";
+  $("#transactions-description").textContent = scopedPortfolio
+    ? `Compras, ventas y dividendos registrados en ${scopedPortfolio.name}.`
+    : "Compras, ventas y dividendos, siempre al día.";
+  const rows = getFilteredMovementRows();
+  const filterKey = JSON.stringify([
+    $("#filter-ticker").value.trim().toUpperCase(),
+    selectedPortfolioId ? String(selectedPortfolioId) : $("#filter-portfolio").value,
+    $("#filter-side").value,
+    $("#timeline-range").value,
+    $("#timeline-from").value,
+    $("#timeline-to").value,
+  ]);
+  if (filterKey !== transactionTimelineFilterKey) transactionTimelinePage = 0;
+  transactionTimelineFilterKey = filterKey;
   $("#transaction-count").textContent = `${rows.length} ${rows.length === 1 ? "movimiento" : "movimientos"}`;
   $("#transactions-empty").classList.toggle("hidden", rows.length > 0);
   $("#transactions-empty").textContent = transactions.length + dividends.length > 0

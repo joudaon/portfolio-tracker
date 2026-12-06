@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -58,6 +58,7 @@ from app.main import (
     update_transaction,
     update_dividend,
 )
+from app.services.market_data import current_quote
 
 
 def trade(portfolio_id: int, side: str, quantity: str, price: str, day: int) -> Transaction:
@@ -283,6 +284,7 @@ class AssetNameTests(unittest.TestCase):
                 )
         engine.dispose()
 
+
     def test_asset_names_endpoint_only_resolves_the_current_users_assets(self):
         engine = create_engine(
             "sqlite://",
@@ -340,6 +342,36 @@ class AssetNameTests(unittest.TestCase):
             self.assertEqual(payload["retry_after_seconds"], 0)
             resolve.assert_called_once_with(["IBE.MC", "SAN.MC"], db)
         engine.dispose()
+
+
+class MarketQuoteTests(unittest.TestCase):
+    def test_current_quote_uses_latest_intraday_price(self):
+        today = date.today()
+        with patch("app.services.market_data._quote_cache", {}):
+            with patch(
+                "app.services.market_data.history_in_euros",
+                return_value={today: 13.42},
+            ) as history:
+                self.assertEqual(current_quote("0P0001XF3Z.F"), 13.42)
+
+        history.assert_called_once_with("0P0001XF3Z.F", "5d", interval="5m")
+
+    def test_current_quote_falls_back_to_daily_price_without_intraday_data(self):
+        today = date.today()
+        with patch("app.services.market_data._quote_cache", {}):
+            with patch(
+                "app.services.market_data.history_in_euros",
+                side_effect=[{}, {today: 13.40}],
+            ) as history:
+                self.assertEqual(current_quote("0P0001XF3Z.F"), 13.40)
+
+        self.assertEqual(
+            history.call_args_list,
+            [
+                call("0P0001XF3Z.F", "5d", interval="5m"),
+                call("0P0001XF3Z.F", "5d"),
+            ],
+        )
 
 
 class DividendManagementTests(unittest.TestCase):

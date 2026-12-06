@@ -181,7 +181,52 @@ function renderComposition() {
   );
 }
 
+let compositionTooltipElement;
+
+function hideCompositionTooltip() {
+  compositionTooltipElement?.classList.add("hidden");
+}
+
+function showCompositionTooltip({ chart, tooltip }) {
+  if (tooltip.opacity === 0 || !tooltip.dataPoints?.length) {
+    hideCompositionTooltip();
+    return;
+  }
+
+  if (!compositionTooltipElement) {
+    compositionTooltipElement = document.createElement("div");
+    compositionTooltipElement.className = "composition-tooltip hidden";
+    document.body.append(compositionTooltipElement);
+  }
+
+  const point = tooltip.dataPoints[0];
+  const marker = document.createElement("i");
+  marker.className = "composition-tooltip-marker";
+  marker.style.backgroundColor = point.element.options.backgroundColor;
+  const label = document.createElement("span");
+  label.textContent = tooltip.body.flatMap((item) => item.lines).join(" ");
+  compositionTooltipElement.replaceChildren(marker, label);
+  compositionTooltipElement.classList.remove("hidden");
+
+  const canvasBounds = chart.canvas.getBoundingClientRect();
+  const tooltipBounds = compositionTooltipElement.getBoundingClientRect();
+  const margin = 12;
+  const anchorX = canvasBounds.left + tooltip.caretX;
+  const anchorY = canvasBounds.top + tooltip.caretY;
+  const left = Math.max(
+    margin,
+    Math.min(anchorX - tooltipBounds.width / 2, window.innerWidth - tooltipBounds.width - margin)
+  );
+  const preferredTop = anchorY - tooltipBounds.height - margin;
+  const top = preferredTop >= margin
+    ? preferredTop
+    : Math.min(anchorY + margin, window.innerHeight - tooltipBounds.height - margin);
+  compositionTooltipElement.style.left = `${left}px`;
+  compositionTooltipElement.style.top = `${Math.max(margin, top)}px`;
+}
+
 function renderCompositionDonut(canvasSelector, legendSelector, totalSelector, rows, labelFor, portfolio, emptyMessage) {
+  hideCompositionTooltip();
   const orderedRows = [...rows].sort((a, b) => b.value - a.value);
   const colors = orderedRows.map((_, index) => palette[index % palette.length]);
   const total = orderedRows.reduce((sum, row) => sum + row.value, 0);
@@ -204,6 +249,9 @@ function renderCompositionDonut(canvasSelector, legendSelector, totalSelector, r
       plugins: {
         legend: { display: false },
         tooltip: {
+          enabled: false,
+          external: showCompositionTooltip,
+          title: () => [],
           callbacks: {
             label: (context) => compositionMode === "percentage"
               ? `${context.label}: ${percentageText(Number(context.raw), total)}`
@@ -295,7 +343,7 @@ function clearPortfolioScope() {
 }
 
 function updatePageContext() {
-  const titles = { overview: "Resumen", transactions: "Movimientos", dividends: "Dividendos", positions: "Posiciones", analysis: "Análisis" };
+  const titles = { overview: "Resumen", transactions: "Movimientos", dividends: "Dividendos", positions: "Posiciones", analysis: "Análisis", howto: "Guía de uso" };
   $("#page-title").textContent = titles[currentPage];
   const portfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
   $("#portfolio-scope-badge").classList.toggle("hidden", !portfolio);

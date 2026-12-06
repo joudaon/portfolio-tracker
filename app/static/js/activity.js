@@ -46,7 +46,7 @@ function renderTransactions() {
     ? "No hay movimientos que coincidan con los filtros seleccionados."
     : "Aún no tienes movimientos ni dividendos registrados.";
   $("#transactions-body").innerHTML = rows.map((item) => `
-    <tr><td>${assetLabelMarkup(item.ticker)}${item.isDividend && item.notes ? `<small class="movement-note">${esc(item.notes)}</small>` : ""}</td><td>${esc(item.portfolio)}</td><td>${esc(item.bank || "—")}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${item.isDividend ? "—" : number(item.quantity)}</td><td>${item.isDividend ? "—" : money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td><td>${item.isDividend ? dividendActionsMarkup(item) : "—"}</td></tr>
+    <tr><td>${assetLabelMarkup(item.ticker)}${item.isDividend && item.notes ? `<small class="movement-note">${esc(item.notes)}</small>` : ""}</td><td>${esc(item.portfolio)}</td><td>${esc(item.bank || "—")}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${item.isDividend ? "—" : number(item.quantity)}</td><td>${item.isDividend ? "—" : money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td><td>${item.isDividend ? dividendActionsMarkup(item) : transactionActionsMarkup(item)}</td></tr>
   `).join("");
   renderTransactionTimeline(filterTimelineRange(rows), rows.length > 0);
   renderTransactionCalendar(rows);
@@ -118,13 +118,18 @@ function filterTimelineRange(rows) {
 function showTimelineTooltip(items, trigger) {
   const tooltip = $("#timeline-tooltip");
   const date = formatDate(items[0].traded_at);
+  const allDividends = items.every((item) => item.isDividend);
+  const countLabel = allDividends
+    ? items.length === 1 ? "pago" : "pagos"
+    : items.length === 1 ? "movimiento" : "movimientos";
   tooltip.innerHTML = `
-    <div class="timeline-tooltip-heading"><b>${date}</b><span>${items.length} ${items.length === 1 ? "movimiento" : "movimientos"}</span></div>
+    <div class="timeline-tooltip-heading"><b>${date}</b><span>${items.length} ${countLabel}</span></div>
     <div class="timeline-tooltip-operations">${items.map((item) => item.isDividend
       ? `<div class="timeline-tooltip-operation">
           <div class="timeline-tooltip-operation-heading">${assetLabelMarkup(item.ticker)}<span class="table-tag">Dividendo</span></div>
           <div class="timeline-tooltip-grid">
             <div class="timeline-detail-item"><small>CARTERA</small><strong>${esc(item.portfolio)}</strong></div>
+            ${item.bank ? `<div class="timeline-detail-item"><small>BANCO</small><strong>${esc(item.bank)}</strong></div>` : ""}
             <div class="timeline-detail-item timeline-tooltip-total"><small>IMPORTE</small><strong>${money(item.total)}</strong></div>
             ${item.notes ? `<div class="timeline-detail-item timeline-tooltip-total"><small>NOTAS</small><strong>${esc(item.notes)}</strong></div>` : ""}
           </div>
@@ -273,6 +278,7 @@ function renderTransactionCalendar(rows) {
 }
 
 function renderTransactionCalendarGrid() {
+  hideTimelineTooltip();
   const [year, month] = transactionCalendarMonth.split("-").map(Number);
   const monthDate = new Date(year, month - 1, 1);
   $("#transaction-calendar-month").textContent = monthDate.toLocaleDateString("es-ES", { month: "long", year: "numeric" });
@@ -389,6 +395,7 @@ function renderDividendTimeline() {
 }
 
 function renderDividendCalendar() {
+  hideTimelineTooltip();
   const [year, month] = dividendCalendarMonth.split("-").map(Number);
   const monthDate = new Date(year, month - 1, 1);
   $("#dividend-calendar-month").textContent = monthDate.toLocaleDateString("es-ES", { month: "long", year: "numeric" });

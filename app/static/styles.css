@@ -145,6 +145,72 @@ footer { display: flex; align-items: center; justify-content: space-between; max
 .analysis-detail-card { min-width: 0; padding: 14px; border: 1px solid #e9ece8; border-radius: 10px; background: #fff; }
 .analysis-detail-card > strong { display: block; margin-top: 9px; overflow-wrap: anywhere; color: #354139; font: 700 14px Manrope,sans-serif; }
 .analysis-disclaimer { margin: 13px 0 0; color: #909992; font-size: 10px; line-height: 1.6; }
+.howto-page { display: grid; gap: 16px; }
+.howto-heading { margin-bottom: 0; }
+.howto-hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, .7fr); align-items: center; gap: 24px; overflow: hidden; padding: 25px; border: 0; background: linear-gradient(120deg, #223b2d, #395440); color: #fff; }
+.howto-hero::after { position: absolute; top: -110px; right: 15%; width: 270px; height: 270px; border: 1px solid #ffffff16; border-radius: 50%; box-shadow: 0 0 0 34px #ffffff08, 0 0 0 68px #ffffff06; content: ""; pointer-events: none; }
+.howto-hero > div:first-child { position: relative; z-index: 1; }
+.howto-hero-kicker { color: #c6d9bb; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
+.howto-hero h2 { margin: 9px 0 7px; font: 700 23px Manrope,sans-serif; letter-spacing: -.5px; }
+.howto-hero p { max-width: 510px; margin: 0 0 17px; color: #d3ded5; font-size: 12px; line-height: 1.65; }
+.howto-hero .button { display: inline-flex; align-items: center; gap: 8px; }
+.howto-hero-note { position: relative; z-index: 1; display: grid; justify-items: start; gap: 8px; max-width: 270px; padding: 17px; border: 1px solid #ffffff24; border-radius: 12px; background: #ffffff10; }
+.howto-hero-note b { font-size: 12px; }
+.howto-hero-note small { color: #d0dbd2; font-size: 10px; line-height: 1.55; }
+.howto-hero-icon, .howto-step-icon, .howto-basic-icon { display: grid; width: 35px; height: 35px; flex: 0 0 35px; place-items: center; border-radius: 10px; background: #edf5e4; color: #5b8244; }
+.howto-section-heading { display: flex; align-items: end; justify-content: space-between; margin: 7px 0 0; }
+.howto-section-heading .eyebrow { color: #819072; }
+.howto-section-heading h2 { margin: 5px 0 0; font: 700 18px Manrope,sans-serif; letter-spacing: -.3px; }
+.howto-section-heading p { margin: 5px 0 0; color: #879188; font-size: 11px; }
+.howto-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.howto-step { display: flex; min-width: 0; min-height: 245px; flex-direction: column; align-items: flex-start; padding: 16px; }
+.howto-step-top { display: flex; width: 100%; align-items: center; justify-content: space-between; }
+.howto-step-number { color: #93b974; font: 800 17px Manrope,sans-serif; }
+.howto-step-icon { width: 32px; height: 32px; flex-basis: 32px; background: #eff6e7; }
+.howto-step-icon.lilac, .howto-basic-icon.lilac { background: #f0edfc; color: #7b70bd; }
+.howto-step-icon.peach, .howto-basic-icon.peach { background: #fbf0e7; color: #bc8050; }
+.howto-step h3 { margin: 14px 0 7px; font: 700 13px Manrope,sans-serif; }
+.howto-step p { margin: 0; color: #768178; font-size: 10px; line-height: 1.65; }
+.howto-step > small { margin-top: auto; padding-top: 11px; color: #9aa29b; font-size: 9px; line-height: 1.5; }
+.howto-text-button { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; padding: 0; border: 0; background: transparent; color: #52743e; font-size: 10px; font-weight: 700; text-decoration: none; cursor: pointer; }
+.howto-text-button:hover { color: #385733; text-decoration: underline; }
+.howto-ticker-panel { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(280px, .95fr); align-items: center; gap: 28px; padding: 21px; }
+.howto-ticker-copy h2 { margin: 7px 0 8px; font: 700 17px Manrope,sans-serif; }
+.howto-ticker-copy > p { margin: 0; color: #768178; font-size: 11px; line-height: 1.7; }
+.howto-ticker-copy .howto-ticker-tip { margin-top: 12px; padding: 9px 11px; border-radius: 8px; background: #f4f7ef; color: #65735f; font-size: 10px; }
+.howto-ticker-examples { display: grid; gap: 0; overflow: hidden; border: 1px solid #edf0eb; border-radius: 10px; }
+.howto-example-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 11px 12px; background: #fafbf9; }
+.howto-example-heading b { font-size: 10px; }
+.howto-example-heading span { color: #929b94; font-size: 9px; }
+.howto-example-row { display: grid; grid-template-columns: 75px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid #f0f2ef; }
+.howto-example-row code { width: fit-content; padding: 4px 6px; border-radius: 5px; background: #eff5e8; color: #4c6a3e; font: 700 10px ui-monospace, monospace; }
+.howto-example-row > span { overflow: hidden; color: #59645d; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.howto-example-row > small { color: #929b94; font-size: 9px; }
+.howto-basics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.howto-basic-card { display: flex; align-items: flex-start; gap: 11px; padding: 15px; }
+.howto-basic-icon { width: 31px; height: 31px; flex-basis: 31px; }
+.howto-basic-card h3 { margin: 1px 0 5px; font: 700 11px Manrope,sans-serif; }
+.howto-basic-card p { margin: 0; color: #7a857d; font-size: 10px; line-height: 1.6; }
+.howto-footer-note { margin: -4px 0 0; color: #929b94; font-size: 9px; text-align: right; }
+:root.dark-theme .howto-step,
+:root.dark-theme .howto-ticker-panel,
+:root.dark-theme .howto-basic-card { border-color: #303b34; background: #1b241e; color: #e6ede7; }
+:root.dark-theme .howto-step h3,
+:root.dark-theme .howto-ticker-copy h2,
+:root.dark-theme .howto-basic-card h3 { color: #e6ede7; }
+:root.dark-theme .howto-step p,
+:root.dark-theme .howto-ticker-copy > p,
+:root.dark-theme .howto-basic-card p { color: #a4b0a7; }
+:root.dark-theme .howto-ticker-copy .howto-ticker-tip { background: #253128; color: #bac8b8; }
+:root.dark-theme .howto-ticker-examples { border-color: #303b34; }
+:root.dark-theme .howto-example-heading { background: #202a23; }
+:root.dark-theme .howto-example-heading b,
+:root.dark-theme .howto-example-row > span { color: #dce5de; }
+:root.dark-theme .howto-example-row { border-color: #303b34; }
+:root.dark-theme .howto-example-row code { background: #29382c; color: #cde2b5; }
+:root.dark-theme .howto-text-button { color: #b7d39a; }
+@media (max-width: 1100px) { .howto-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .howto-heading { align-items: flex-start; flex-direction: column; }.howto-heading .button { margin-bottom: 0; }.howto-hero, .howto-ticker-panel { grid-template-columns: 1fr; gap: 16px; padding: 17px; }.howto-hero h2 { font-size: 20px; }.howto-hero-note { max-width: none; }.howto-steps, .howto-basics { grid-template-columns: 1fr; }.howto-step { min-height: 0; }.howto-step > small { margin-top: 0; }.howto-example-row { grid-template-columns: 68px minmax(0, 1fr); }.howto-example-row > small { display: none; }.howto-section-heading h2 { font-size: 16px; }.howto-footer-note { text-align: left; }.side-link { padding-right: 7px; padding-left: 7px; } }
 :root.dark-theme .analysis-search > label { color: #dce5de; }
 :root.dark-theme .analysis-search-control input { border-color: #39463d; background: #202a23; color: #dce5de; }
 :root.dark-theme .analysis-company h2, :root.dark-theme .analysis-section-heading h2 { color: #e6ece7; }
@@ -272,6 +338,8 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .composition-grid .legend-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .donut-center { transition: opacity .12s ease; }
 .donut-canvas canvas:hover + .donut-center { opacity: 0; }
+.composition-tooltip { position: fixed; z-index: 40; display: flex; max-width: min(320px, calc(100vw - 24px)); align-items: flex-start; gap: 8px; padding: 9px 11px; border: 1px solid #e6ebe3; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #19241c25; color: #455148; font-size: 11px; line-height: 1.4; pointer-events: none; }
+.composition-tooltip-marker { width: 8px; height: 8px; flex: 0 0 8px; margin-top: 3px; border-radius: 50%; }
 .chart-legend { max-height: 200px; align-content: start; overflow-y: auto; }
 .portfolio-list { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
 .select-compact:disabled { background: #f8faf6; color: #75816f; cursor: not-allowed; opacity: .85; }
@@ -442,6 +510,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .portfolio-summary-card,
 :root.dark-theme .dividend-calendar-day,
 :root.dark-theme .timeline-tooltip,
+:root.dark-theme .composition-tooltip,
 :root.dark-theme .sidebar-security {
   border-color: #303b34;
   background: #1b241e;
@@ -467,6 +536,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .dividend-day-details li small { color: #a4b0a7; }
 :root.dark-theme .page-heading h1,
 :root.dark-theme .panel-heading h2,
+:root.dark-theme .composition-tooltip,
 :root.dark-theme .position-history-metric > b,
 :root.dark-theme .position-dividend-return > b,
 :root.dark-theme .position-row,

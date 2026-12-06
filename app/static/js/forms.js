@@ -1,4 +1,5 @@
 function showPage(name) {
+  hideTimelineTooltip();
   currentPage = name;
   $$(".page-section").forEach((section) => section.classList.toggle("hidden", section.id !== `page-${name}`));
   $$(".side-link").forEach((button) => button.classList.toggle(
@@ -255,6 +256,14 @@ $("#logout").addEventListener("click", async () => {
 $("#add-portfolio").addEventListener("click", () => openDataForm("portfolio"));
 $("#add-portfolio-short").addEventListener("click", () => openDataForm("portfolio"));
 $("#empty-create-portfolio").addEventListener("click", () => openDataForm("portfolio"));
+$("#howto-create-portfolio").addEventListener("click", () => openDataForm("portfolio"));
+$$("[data-howto-create-portfolio]").forEach((button) => {
+  button.addEventListener("click", () => openDataForm("portfolio"));
+});
+$("#howto-add-transaction").addEventListener("click", () => openDataForm("transaction"));
+$$("[data-howto-add-transaction]").forEach((button) => {
+  button.addEventListener("click", () => openDataForm("transaction"));
+});
 $("#delete-portfolio").addEventListener("click", async () => {
   const portfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
   if (!portfolio) return;
@@ -295,17 +304,23 @@ async function deletePosition(portfolioId, ticker) {
 }
 
 async function deleteTransaction(transactionId, ticker) {
+  const transaction = transactions.find((item) => item.id === transactionId);
+  if (!transaction) return;
+  const operation = transaction.side === "SELL" ? "venta" : "compra";
+  const deletionDescription = transaction.side === "SELL"
+    ? `Se eliminará la venta de ${ticker}.`
+    : `Se eliminará la compra de ${ticker}. La operación se rechazará si una venta posterior necesita estas unidades.`;
   const confirmed = await requestConfirmation(
-    "¿Borrar esta compra?",
-    `Se eliminará la compra de ${ticker}. La operación se rechazará si una venta posterior necesita estas unidades.`,
-    "Borrar compra"
+    `¿Borrar esta ${operation}?`,
+    deletionDescription,
+    `Borrar ${operation}`
   );
   if (!confirmed) return;
   try {
     await api(`/api/transactions/${transactionId}`, { method: "DELETE" });
     await loadWorkspace();
     if (!$("#page-positions").classList.contains("hidden")) renderPositions(ticker);
-    showToast(`Compra de ${ticker} eliminada.`);
+    showToast(`${operation[0].toUpperCase()}${operation.slice(1)} de ${ticker} eliminada.`);
   } catch (error) {
     showToast(error.message, true);
   }
@@ -408,6 +423,42 @@ transactionTimeline.addEventListener("focusout", (event) => {
 });
 window.addEventListener("scroll", hideTimelineTooltip, true);
 window.addEventListener("resize", hideTimelineTooltip);
+function bindCalendarDayTooltip(grid, selector, getItems) {
+  const showTooltip = (event) => {
+    const button = event.target.closest(selector);
+    if (!button || !grid.contains(button)) return;
+    const items = getItems(button);
+    if (items?.length) showTimelineTooltip(items, button);
+  };
+  grid.addEventListener("pointerover", (event) => {
+    const button = event.target.closest(selector);
+    if (button && !button.contains(event.relatedTarget)) showTooltip(event);
+  });
+  grid.addEventListener("pointerout", (event) => {
+    const button = event.target.closest(selector);
+    if (button && !button.contains(event.relatedTarget)) hideTimelineTooltip();
+  });
+  grid.addEventListener("focusin", showTooltip);
+  grid.addEventListener("focusout", (event) => {
+    if (!grid.contains(event.relatedTarget)) hideTimelineTooltip();
+  });
+}
+bindCalendarDayTooltip(
+  $("#transaction-calendar-grid"),
+  "[data-transaction-date]",
+  (button) => transactionEventsByDate.get(button.dataset.transactionDate)
+);
+bindCalendarDayTooltip(
+  $("#dividend-calendar-grid"),
+  "[data-dividend-date]",
+  (button) => (dividendEventsByDate.get(button.dataset.dividendDate) || []).map((item) => ({
+    ...item,
+    traded_at: item.paid_at.slice(0, 10),
+    total: item.amount,
+    side: "DIVIDEND",
+    isDividend: true,
+  }))
+);
 $("#filter-ticker").addEventListener("input", renderTransactions);
 $("#filter-portfolio").addEventListener("change", renderTransactions);
 $("#filter-side").addEventListener("change", renderTransactions);

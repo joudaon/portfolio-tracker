@@ -228,9 +228,11 @@ def asset_name_retry_after_seconds() -> int:
         return max(0, int(_asset_name_retry_after - time.monotonic()))
 
 
-def history_in_euros(ticker: str, period: str) -> dict[date, float]:
+def history_in_euros(
+    ticker: str, period: str, interval: str = "1d"
+) -> dict[date, float]:
     market = yf.Ticker(ticker)
-    history = market.history(period=period, interval="1d", auto_adjust=True)
+    history = market.history(period=period, interval=interval, auto_adjust=True)
     if history.empty:
         return {}
     prices = {
@@ -244,7 +246,7 @@ def history_in_euros(ticker: str, period: str) -> dict[date, float]:
     if not currency:
         raise ValueError(f"Yahoo Finance no indicó la divisa de {ticker}")
     fx_history = yf.Ticker(f"EUR{currency}=X").history(
-        period=period, interval="1d", auto_adjust=True
+        period=period, interval=interval, auto_adjust=True
     )
     fx_rates = {
         stamp.date(): float(row["Close"])
@@ -269,7 +271,9 @@ def current_quote(ticker: str) -> float | None:
         if cached and now - cached[0] < QUOTE_CACHE_SECONDS:
             return cached[1]
     try:
-        prices = history_in_euros(ticker, "5d")
+        prices = history_in_euros(ticker, "5d", interval="5m")
+        if not prices:
+            prices = history_in_euros(ticker, "5d")
         price = prices[max(prices)] if prices else None
     except Exception as error:
         logger.warning("No se pudo obtener la cotización de %s: %s", ticker, error)

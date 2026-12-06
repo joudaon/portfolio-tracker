@@ -19,8 +19,10 @@
     <symbol id="icon-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-7-7 7 7-7 7"/></symbol>
     <symbol id="icon-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m7 7-7-7 7-7"/></symbol>
     <symbol id="icon-arrow-left-right" viewBox="0 0 24 24"><path d="M17 3 21 7l-4 4M3 7h18M7 21l-4-4 4-4m14 4H3"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
     <symbol id="icon-layout-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></symbol>
     <symbol id="icon-chart-pie" viewBox="0 0 24 24"><path d="M11 3a9 9 0 1 0 10 10H11z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></symbol>
+    <symbol id="icon-book-open" viewBox="0 0 24 24"><path d="M12 7v14m0-14C9.5 5 6.5 4.5 3 5.5v13c3.5-1 6.5-.5 9 1.5m0-13c2.5-2 5.5-2.5 9-1.5v13c-3.5-1-6.5-.5-9 1.5"/></symbol>
     <symbol id="icon-chart-line" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 6-7"/></symbol>
     <symbol id="icon-trending-up" viewBox="0 0 24 24"><path d="m3 17 6-6 4 4 8-9"/><path d="M14 6h7v7"/></symbol>
     <symbol id="icon-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m-13 5h18m-11 0v2h4v-2"/></symbol>
@@ -93,6 +95,7 @@
         <button class="side-link" data-page="transactions"><span><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-arrow-left-right"></use></svg></span> Movimientos</button>
         <button class="side-link" data-page="dividends"><span><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-wallet"></use></svg></span> Dividendos</button>
         <button class="side-link" data-page="analysis"><span><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-chart-line"></use></svg></span> Análisis</button>
+        <button class="side-link" data-page="howto" title="Guía de uso"><span><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-book-open"></use></svg></span> Guía</button>
       </nav>
       <div class="side-portfolio-heading"><span class="side-label">MIS CARTERAS</span><button id="add-portfolio-short" class="icon-button" aria-label="Añadir cartera"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg></button></div>
       <div id="sidebar-portfolios" class="sidebar-portfolios"></div>
@@ -168,7 +171,6 @@
               </div>
               <p id="timeline-range-error" class="timeline-range-error hidden" role="alert"></p>
               <div id="transaction-timeline" class="timeline-scroll" aria-label="Cronología de movimientos"></div>
-              <div id="timeline-tooltip" class="timeline-tooltip hidden" role="tooltip"></div>
             </article>
             <article class="panel transaction-calendar-panel">
               <div class="panel-heading">
@@ -217,19 +219,52 @@
             <p class="analysis-disclaimer">Datos suministrados por Yahoo Finance; pueden tener retraso o no estar disponibles para todos los activos. Esta información es orientativa y no constituye una recomendación de inversión.</p>
           </div>
         </section>
+        <section id="page-howto" class="page-section hidden howto-page">
+          <div class="page-heading howto-heading">
+            <div><span class="eyebrow">GUÍA PARA EMPEZAR</span><h1>Tu cartera, <span>sin complicaciones.</span></h1><p>Un recorrido sencillo para pasar de cero a entender tus inversiones.</p></div>
+            <button id="howto-create-portfolio" class="button button-dark" type="button"><svg class="ui-icon leading-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-plus"></use></svg>Crear cartera</button>
+          </div>
+          <article class="howto-hero panel">
+            <div><span class="howto-hero-kicker">EMPIEZA POR LO BÁSICO</span><h2>No hace falta ser experto.</h2><p>Organiza tus inversiones, apunta cada compra y deja que Nummus calcule posiciones, valor y evolución por ti.</p><button id="howto-add-transaction" class="button button-accent" type="button">Registrar mi primera compra<svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24"><use href="#icon-arrow-right"></use></svg></button></div>
+            <div class="howto-hero-note"><span class="howto-hero-icon"><svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24"><use href="#icon-chart-pie"></use></svg></span><b>Todo empieza con una compra</b><small>La posición aparece automáticamente cuando registras tu primer movimiento.</small></div>
+          </article>
+          <div class="howto-section-heading"><div><span class="eyebrow">EL CAMINO CORTO</span><h2>Cuatro pasos y listo</h2><p>Puedes volver a esta guía cuando quieras.</p></div></div>
+          <div class="howto-steps">
+            <article class="panel howto-step"><div class="howto-step-top"><span class="howto-step-number">01</span><span class="howto-step-icon"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24"><use href="#icon-briefcase"></use></svg></span></div><h3>Crea una cartera</h3><p>Usa el <b>+</b> junto a “Mis carteras”. Ponle un nombre fácil de reconocer, como “Largo plazo” o “Dividendos”.</p><small>Una cartera = un objetivo. El resumen suma todas.</small><button class="howto-text-button" type="button" data-howto-create-portfolio>Crear una cartera<svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24"><use href="#icon-arrow-right"></use></svg></button></article>
+            <article class="panel howto-step"><div class="howto-step-top"><span class="howto-step-number">02</span><span class="howto-step-icon lilac"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24"><use href="#icon-search"></use></svg></span></div><h3>Busca el ticker</h3><p>El ticker es el símbolo del activo. Cópialo de tu bróker o búscalo en Yahoo Finance; comprueba que coinciden el nombre y la bolsa.</p><small>Respeta los sufijos de mercado: por ejemplo, .MC o .AS.</small><a class="howto-text-button" href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">Buscar en Yahoo Finance<svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24"><use href="#icon-arrow-up-right"></use></svg></a></article>
+            <article class="panel howto-step"><div class="howto-step-top"><span class="howto-step-number">03</span><span class="howto-step-icon peach"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24"><use href="#icon-arrow-left-right"></use></svg></span></div><h3>Registra la compra</h3><p>En “Movimientos”, añade una compra y elige cartera, ticker, fecha, unidades y precio pagado por unidad.</p><small>Apunta el precio de tu operación, no la cotización de hoy.</small><button class="howto-text-button" type="button" data-howto-add-transaction>Añadir compra<svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24"><use href="#icon-arrow-right"></use></svg></button></article>
+            <article class="panel howto-step"><div class="howto-step-top"><span class="howto-step-number">04</span><span class="howto-step-icon"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24"><use href="#icon-trending-up"></use></svg></span></div><h3>Entiende tu evolución</h3><p>En “Resumen” ves el valor estimado, la distribución y la evolución. En “Posiciones” tienes el detalle de cada activo.</p><small>Registra los dividendos aparte para verlos en su historial.</small></article>
+          </div>
+          <article class="panel howto-ticker-panel">
+            <div class="howto-ticker-copy"><span class="eyebrow">EL DATO QUE MÁS DUDA GENERA</span><h2>¿De dónde saco el ticker?</h2><p>Abre el detalle del producto en tu bróker y busca “ticker”, “símbolo” o “símbolo de cotización”. Si no aparece, búscalo en Yahoo Finance por nombre y confirma la bolsa correcta.</p><p class="howto-ticker-tip"><b>Ojo:</b> un mismo fondo puede cotizar en varias bolsas. El sufijo forma parte del ticker.</p></div>
+            <div class="howto-ticker-examples">
+              <div class="howto-example-heading"><b>Ejemplos</b><span>Escribe el símbolo tal cual</span></div>
+              <div class="howto-example-row"><code>AAPL</code><span>Apple · Nasdaq</span><small>EE. UU.</small></div>
+              <div class="howto-example-row"><code>SAN.MC</code><span>Banco Santander · Madrid</span><small>España</small></div>
+              <div class="howto-example-row"><code>VHYL.AS</code><span>Vanguard High Dividend · Ámsterdam</span><small>Países Bajos</small></div>
+            </div>
+          </article>
+          <div class="howto-basics">
+            <article class="panel howto-basic-card"><span class="howto-basic-icon"><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-wallet"></use></svg></span><div><h3>Valor actual</h3><p>Unidades que tienes × último precio disponible. Los datos pueden tener retraso o no estar disponibles para todos los activos.</p></div></article>
+            <article class="panel howto-basic-card"><span class="howto-basic-icon lilac"><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-layers"></use></svg></span><div><h3>Precio medio</h3><p>Se calcula con tus compras registradas y se ajusta cuando anotas ventas. Por eso es importante guardar cada operación.</p></div></article>
+            <article class="panel howto-basic-card"><span class="howto-basic-icon peach"><svg class="ui-icon" width="17" height="17" viewBox="0 0 24 24"><use href="#icon-chart-line"></use></svg></span><div><h3>Dividendos</h3><p>Son ingresos aparte de las compras. Añádelos en “Dividendos” para consultar cuánto has cobrado con el tiempo.</p></div></article>
+          </div>
+          <p class="howto-footer-note">Nummus organiza y muestra tus datos; no recomienda compras ni sustituye el asesoramiento financiero.</p>
+        </section>
       </main>
     </div>
   </section>
 
+  <div id="timeline-tooltip" class="timeline-tooltip hidden" role="tooltip"></div>
   <div id="auth-modal" class="modal-backdrop hidden"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button class="modal-close" data-close aria-label="Cerrar"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-x"></use></svg></button><a class="brand modal-brand" href="#"><span class="brand-mark">n.</span> nummus</a><span id="auth-kicker" class="eyebrow">TU ESPACIO PRIVADO</span><h2 id="auth-title">Empieza a verlo claro.</h2><p id="auth-description">Crea tu cuenta para empezar a seguir tus inversiones.</p><form id="auth-form"><label>Email<input name="email" type="email" autocomplete="email" required placeholder="tu@email.com"></label><label>Contraseña<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required placeholder="Al menos 8 caracteres"><small id="password-hint">Usa al menos 8 caracteres.</small></label><button id="auth-submit" class="button button-accent button-full" type="submit">Crear cuenta <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-arrow-up-right"></use></svg></button></form><div class="modal-switch"><span id="switch-copy">¿Ya tienes una cuenta?</span> <button id="auth-switch">Inicia sesión</button></div></section></div>
   <div id="form-modal" class="modal-backdrop hidden"><section class="modal-card form-modal-card" role="dialog" aria-modal="true"><button class="modal-close" data-close aria-label="Cerrar"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-x"></use></svg></button><span class="eyebrow">TU CARTERA, A TU MANERA</span><h2 id="form-title">Añadir movimiento</h2><p id="form-description">Registra una operación para mantener tu cartera actualizada.</p><form id="data-form"></form></section></div>
   <div id="confirm-modal" class="modal-backdrop hidden"><section class="modal-card confirmation-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-description"><span class="confirmation-icon"><svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24"><use href="#icon-trash"></use></svg></span><span class="eyebrow">CONFIRMAR ACCIÓN</span><h2 id="confirm-title">¿Eliminar?</h2><p id="confirm-description"></p><div class="confirmation-actions"><button id="confirm-cancel" class="button button-quiet" type="button">Cancelar</button><button id="confirm-accept" class="button button-danger" type="button">Eliminar</button></div></section></div>
   <div id="password-modal" class="modal-backdrop hidden"><section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="password-title" aria-describedby="password-description"><button class="modal-close" data-close aria-label="Cerrar"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24"><use href="#icon-x"></use></svg></button><span class="eyebrow">SEGURIDAD DE LA CUENTA</span><h2 id="password-title">Cambiar contraseña</h2><p id="password-description">Confirma tu contraseña actual y elige una nueva de al menos 8 caracteres.</p><form id="password-form"><label>Contraseña actual<input name="current_password" type="password" autocomplete="current-password" maxlength="128" required></label><label>Nueva contraseña<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Usa al menos 8 caracteres.</small></label><label>Repetir nueva contraseña<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><button id="password-submit" class="button button-accent button-full" type="submit">Actualizar contraseña</button></form></section></div>
   <script src="/static/js/core.js"></script>
-  <script src="/static/js/portfolio.js"></script>
-  <script src="/static/js/activity.js"></script>
+  <script src="/static/js/portfolio.js?v=20261206"></script>
+  <script src="/static/js/activity.js?v=20261206"></script>
   <script src="/static/js/analysis.js"></script>
-  <script src="/static/js/forms.js"></script>
+  <script src="/static/js/forms.js?v=20261206"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

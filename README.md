@@ -1,143 +1,256 @@
-# Nummus — Portfolio tracker
+# Nummus
 
-Aplicación web para tener una vista privada y consolidada de tus inversiones. Organiza los activos en carteras por estrategia, registra compras, ventas y dividendos, y consulta el valor estimado de mercado y su evolución histórica.
+Portfolio tracker personal para organizar inversiones en varias carteras, registrar compras, ventas y dividendos, y seguir su valoración y evolución.
 
-## 1. Preparar la configuración
+> **Estado del proyecto:** aplicación web funcional para uso personal. Las cotizaciones proceden de Yahoo Finance y pueden tener retraso o no estar disponibles para algunos símbolos.
 
-Si todavía no tienes un archivo `.env`, copia la plantilla:
+## Captura de pantalla
 
-```bash
-cp .env.example .env
+![Página de bienvenida de Nummus](docs/screenshots/welcome.png)
+
+La tarjeta de cartera de la portada es una vista ilustrativa; no contiene datos de usuarios.
+
+## Arquitectura
+
+La aplicación se ejecuta como dos servicios Docker. FastAPI sirve tanto la interfaz estática como la API; PostgreSQL conserva los datos de usuario y la caché persistente de mercado.
+
+```mermaid
+flowchart LR
+    browser["Navegador<br/>HTML · CSS · JavaScript<br/>Chart.js"]
+    yahoo["Yahoo Finance<br/>vía yfinance"]
+    cdn["CDN de Chart.js<br/>y fuentes web"]
+
+    subgraph compose["Docker Compose"]
+        web["Nummus web<br/>Python · FastAPI · Uvicorn<br/>SQLAlchemy"]
+        db[("PostgreSQL 17<br/>datos de usuario<br/>y caché de mercado")]
+    end
+
+    browser <-->|"Interfaz y API JSON<br/>cookie de sesión"| web
+    web <-->|"SQLAlchemy · psycopg"| db
+    web <-->|"Cotizaciones · históricos<br/>nombres · divisas · fundamentales"| yahoo
+    browser -.->|"recursos visuales"| cdn
+
+    classDef client fill:#eff7e6,stroke:#8aaa5a,color:#26362a,stroke-width:1.5px
+    classDef service fill:#eaf0f9,stroke:#7891b7,color:#24344a,stroke-width:1.5px
+    classDef storage fill:#f4edf9,stroke:#a187b7,color:#392c46,stroke-width:1.5px
+    classDef external fill:#fff3e5,stroke:#d69b55,color:#4b3824,stroke-width:1.5px
+    class browser client
+    class web service
+    class db storage
+    class yahoo,cdn external
 ```
 
-Edita `.env` y sustituye `POSTGRES_PASSWORD` y `SESSION_SECRET` por valores propios. Puedes generarlos con:
+### Flujo de una operación
 
-```bash
-openssl rand -hex 24
-openssl rand -hex 32
+1. El usuario inicia sesión y el navegador envía su cookie de sesión en las peticiones a la API.
+2. FastAPI valida la sesión y limita cada lectura o cambio a los datos del usuario autenticado.
+3. La lógica de cartera y contabilidad calcula posiciones, coste medio y rentabilidad; SQLAlchemy persiste los cambios en PostgreSQL.
+4. Para valorar posiciones, el servicio consulta Yahoo Finance cuando corresponde y reutiliza la caché disponible si el proveedor no responde.
+5. La API entrega los datos agregados al frontend para sus gráficos, tablas y calendarios.
+
+### Componentes principales
+
+| Ruta | Responsabilidad |
+| --- | --- |
+| `app/main.py` | Aplicación FastAPI, autenticación, control de acceso y endpoints HTTP. |
+| `app/models.py` | Modelos SQLAlchemy y esquemas de entrada validados con Pydantic. |
+| `app/database.py` | Motor y sesiones SQLAlchemy; creación de tablas y actualizaciones aditivas del esquema. |
+| `app/services/accounting.py` | Secuencia de operaciones, unidades disponibles y cálculo de posiciones y coste medio ponderado. |
+| `app/services/portfolio.py` | Agregación de posiciones, valor de mercado y rentabilidad por cartera. |
+| `app/services/history.py` | Reconstrucción de series históricas a partir de operaciones y precios diarios. |
+| `app/services/market_data.py` | Integración con yfinance, conversión a EUR y cachés de cotizaciones, históricos y nombres. |
+| `app/templates/index.html` | Estructura de la aplicación y página de bienvenida. |
+| `app/static/js/` | Interacción del frontend, gráficos, formularios, carteras y actividad. |
+| `app/static/styles.css` | Estilos y adaptación a pantallas pequeñas. |
+
+## Modelo de datos
+
+```mermaid
+erDiagram
+    USERS ||--o{ PORTFOLIOS : owns
+    USERS ||--o{ ASSETS : classifies
+    USERS ||--o{ TRANSACTIONS : records
+    USERS ||--o{ DIVIDENDS : records
+    PORTFOLIOS ||--o{ TRANSACTIONS : contains
+    PORTFOLIOS ||--o{ DIVIDENDS : receives
+
+    USERS {
+        int id PK
+        string email UK
+        string password_hash
+        string theme_preference
+    }
+    PORTFOLIOS {
+        int id PK
+        int user_id FK
+        string name
+        string strategy
+        string currency
+    }
+    ASSETS {
+        int id PK
+        int user_id FK
+        string ticker
+        string asset_type
+    }
+    TRANSACTIONS {
+        int id PK
+        int user_id FK
+        int portfolio_id FK
+        string ticker
+        string side
+        decimal quantity
+        decimal price
+        date traded_at
+    }
+    DIVIDENDS {
+        int id PK
+        int user_id FK
+        int portfolio_id FK
+        string ticker
+        decimal amount
+        date paid_at
+    }
 ```
 
-Usa el primer valor para `POSTGRES_PASSWORD` y el segundo para `SESSION_SECRET`. La aplicación requiere un `SESSION_SECRET` de al menos 32 caracteres. No compartas ni subas `.env` al repositorio; está excluido por `.gitignore`.
+Las tablas `market_quotes`, `market_asset_names` y `market_price_history` guardan datos públicos de mercado por ticker, compartidos como caché y separados de los registros personales. Las carteras, operaciones y dividendos están asociados al usuario; las claves foráneas eliminan en cascada los datos dependientes al borrar su propietario o cartera.
 
-## 2. Arrancar la aplicación con Docker
+## Funcionalidades
 
-Desde la raíz del proyecto:
+- Registro, inicio y cierre de sesión; cambio de contraseña y preferencia de tema.
+- Contraseñas almacenadas como **hash Argon2id**, no como texto claro ni cifrado reversible.
+- Carteras independientes por usuario, con estrategia predefinida o personalizada.
+- Registro, edición y eliminación de compras y ventas, con banco conocido o nombre personalizado.
+- Validación de ventas para impedir vender más unidades de las disponibles en esa secuencia de operaciones.
+- Cálculo del precio medio ponderado de compra y unidades abiertas por ticker y cartera.
+- Registro, edición y eliminación de dividendos, con banco opcional y filtros por ticker y cartera.
+- Resumen con el valor total, carteras y gráficos de distribución por activo, ticker y estrategia.
+- Historial estimado de cartera y patrimonio, con selección de periodo y desglose disponible.
+- Sección de movimientos con filtros por ticker, cartera y tipo; incluye calendario y línea temporal.
+- Exportación de los movimientos filtrados a CSV y HTML; la opción PDF abre el diálogo de impresión del navegador para guardar como PDF.
+- Análisis de tickers con fundamentales disponibles desde Yahoo Finance.
+- Interfaz adaptable, tema claro/oscuro y guía de uso integrada.
+
+## Valoración y datos de mercado
+
+- Las cotizaciones se solicitan a través de `yfinance`. Se intenta obtener un precio intradía de cinco minutos; si no hay datos intradía, se recurre al histórico diario.
+- Las cotizaciones recientes se almacenan en memoria durante **5 minutos por proceso web**. Si Yahoo Finance no responde, se puede usar la última cotización válida guardada en PostgreSQL.
+- El histórico ajustado se almacena en PostgreSQL para reutilizarlo cuando el proveedor no esté disponible; también tiene una caché en memoria.
+- Los precios en divisas distintas del euro se convierten a EUR con tipos de cambio de Yahoo Finance.
+- Los nombres de activos se guardan en PostgreSQL y se vuelven a consultar, como máximo, una vez al día. Ante límites del proveedor, la aplicación pausa nuevas consultas durante 15 minutos.
+- Los datos fundamentales se almacenan temporalmente en memoria; la aplicación puede mostrar un dato reciente en caché si falla una consulta posterior.
+
+No hay un proceso en segundo plano que garantice cotización continua. Las consultas de mercado dependen de la actividad de la aplicación, la disponibilidad de Yahoo Finance y las limitaciones de ese proveedor.
+
+## API
+
+FastAPI publica documentación OpenAPI en `/docs` y el esquema en `/openapi.json`.
+
+| Método y ruta | Uso |
+| --- | --- |
+| `POST /api/auth/signup` | Crear una cuenta. |
+| `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me` | Sesión del usuario. |
+| `PATCH /api/auth/preferences` · `PATCH /api/auth/password` | Preferencias y cambio de contraseña. |
+| `GET /api/overview` | Resumen y carteras del usuario. |
+| `POST /api/portfolios` · `DELETE /api/portfolios/{id}` · `DELETE /api/portfolios/{id}/positions/{ticker}` | Crear carteras, borrar una cartera o eliminar una posición. |
+| `GET /api/transactions` · `POST /api/transactions` | Consultar y registrar operaciones. |
+| `PATCH /api/transactions/{id}` · `DELETE /api/transactions/{id}` | Editar y borrar operaciones. |
+| `GET /api/dividends` · `POST /api/dividends` | Consultar y registrar dividendos. |
+| `PATCH /api/dividends/{id}` · `DELETE /api/dividends/{id}` | Editar y borrar dividendos. |
+| `GET /api/history` · `GET /api/portfolios/{id}/history` | Series históricas globales y por cartera. |
+| `GET /api/asset-names` · `GET /api/analysis/{ticker}` | Nombres de activos y análisis fundamental. |
+
+Las rutas que acceden a datos personales requieren una sesión válida. La API verifica la propiedad de las carteras y operaciones antes de permitir cambios.
+
+## Puesta en marcha con Docker
+
+Requisitos: Docker Engine y Docker Compose.
+
+1. Crea la configuración local:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Edita `.env`. Cambia `POSTGRES_PASSWORD` por una contraseña propia y `SESSION_SECRET` por un secreto aleatorio de al menos 32 caracteres. Puedes generar valores con:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+   No subas `.env` al repositorio ni reutilices los valores de ejemplo en un despliegue accesible desde internet.
+
+3. Construye y arranca los servicios:
+
+   ```bash
+   docker compose up --build -d
+   ```
+
+4. Abre `http://localhost:8000` y crea una cuenta. Si cambias `APP_PORT`, usa el puerto configurado.
+
+Comandos útiles:
 
 ```bash
-docker compose up --build -d
-```
-
-Abre [http://localhost:8000](http://localhost:8000) y crea tu cuenta. Si cambias `APP_PORT` en `.env`, usa ese puerto en la URL.
-
-Si los servicios ya estaban levantados antes de añadir la publicación del puerto PostgreSQL, aplica la configuración con:
-
-```bash
-docker compose up -d
-```
-
-La base de datos queda publicada únicamente en `127.0.0.1` (tu propio equipo), no en otras interfaces de red.
-
-Para consultar los logs:
-
-```bash
+docker compose ps
 docker compose logs -f web
-```
-
-Para detener los contenedores sin borrar la base de datos:
-
-```bash
 docker compose down
 ```
 
-PostgreSQL guarda los datos en el volumen Docker `portfolio_db`. **No uses `docker compose down -v` salvo que quieras borrar también los datos persistidos.**
+PostgreSQL persiste en el volumen Docker `portfolio_db`. `docker compose down` conserva el volumen; **no uses `docker compose down -v` salvo que quieras eliminar también la base de datos**.
 
-## 3. Conectarse a PostgreSQL y consultar los datos
+### Conexión a PostgreSQL
 
-Con los contenedores arrancados, puedes conectar una herramienta de base de datos (DBeaver, pgAdmin, DataGrip) con estos valores. Los valores indicados son los de `.env.example`; si personalizaste `.env`, usa los tuyos:
+La base de datos se publica solo en `127.0.0.1`. Los valores predeterminados siguientes corresponden a `.env.example`; usa los valores locales si los cambiaste:
 
-| Campo | Valor predeterminado |
+| Parámetro | Valor de ejemplo |
 | --- | --- |
 | Host | `127.0.0.1` |
 | Puerto | `5432` (`POSTGRES_PORT`) |
-| Base de datos | `portfolio` (`POSTGRES_DB`) |
-| Usuario | `portfolio` (`POSTGRES_USER`) |
-| Contraseña | `change-me` (`POSTGRES_PASSWORD`) |
-| Cadena de conexión | `postgresql://portfolio:change-me@127.0.0.1:5432/portfolio` |
+| Base de datos | `portfolio` |
+| Usuario | `portfolio` |
+| Contraseña | `change-me` — cámbiala antes de usar la aplicación |
 
-Para conectar desde una terminal con `psql` instalado en el host, ejecuta:
+Con `psql` instalado en el host:
 
 ```bash
 psql -h 127.0.0.1 -p 5432 -U portfolio -d portfolio
 ```
 
-`psql` pedirá la contraseña. Si cambiaste `POSTGRES_PORT`, `POSTGRES_DB` o `POSTGRES_USER` en `.env`, actualiza esos valores en el comando y en tu cliente gráfico. Si el puerto `5432` ya está ocupado, configura `POSTGRES_PORT=5433` en `.env` y conecta al puerto `5433`.
-
-También puedes abrir `psql` directamente dentro del contenedor, sin instalar un cliente:
+O dentro del contenedor:
 
 ```bash
 docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
-Este comando usa el usuario y el nombre de base de datos definidos en `.env`. Una vez dentro de `psql`, puedes listar las tablas:
-
-```sql
-\dt
-```
-
-Las tablas principales son `users`, `portfolios`, `transactions` y `dividends`. Ejemplos de consultas:
-
-```sql
-SELECT id, email, created_at FROM users;
-SELECT id, user_id, name, strategy, currency FROM portfolios;
-SELECT user_id, portfolio_id, ticker, side, bank, quantity, price, traded_at
-FROM transactions
-ORDER BY traded_at DESC;
-SELECT user_id, portfolio_id, ticker, amount, paid_at, notes
-FROM dividends
-ORDER BY paid_at DESC;
-```
-
-Sal de la consola con `\q`. Las contraseñas de los usuarios se guardan como hashes Argon2id en `password_hash`, no en texto claro; evita consultar o compartir ese campo.
-
-> **Si la contraseña no coincide:** PostgreSQL solo aplica `POSTGRES_PASSWORD` cuando inicializa por primera vez el volumen. Cambiar `.env` después no cambia automáticamente la contraseña guardada en la base de datos. Conéctate mediante `docker compose exec` usando la contraseña actual y ejecuta `ALTER ROLE portfolio WITH PASSWORD 'tu_nueva_password';` (sustituye `portfolio` si cambiaste `POSTGRES_USER`). Actualiza también `POSTGRES_PASSWORD` en `.env` con el mismo valor y recrea el servicio web con `docker compose up -d --force-recreate web`. No borres el volumen para cambiar una contraseña: perderías todos los datos.
-
-## Funcionalidades
-
-- Registro e inicio de sesión con contraseñas de al menos 8 caracteres; las contraseñas se almacenan con hash Argon2id y nunca en texto claro.
-- Carteras independientes por usuario, con su estrategia (por ejemplo, largo plazo, dividendos o fondos de acumulación).
-- Eliminación de carteras con confirmación; al borrarlas también se eliminan sus movimientos y dividendos asociados.
-- Eliminación de posiciones por cartera con confirmación; borra sus movimientos y dividendos, sin afectar a otras carteras.
-- Registro de compras y ventas, con clasificación de cada ticker como acción, ETF, fondo o alternativo, precio medio ponderado de compra, posiciones abiertas y validación de unidades disponibles al vender.
-- Cada movimiento registra uno de estos bancos: ING, MyInvestor, DEGIRO, Interactive Brokers, BBVA, Kutxabank, Trade Republic, Cobas, Revolut o Indexa Capital.
-- Los dividendos solo se pueden registrar para un ticker con una posición abierta en la cartera elegida.
-- La página de movimientos reúne compras, ventas y dividendos, con filtros por ticker, cartera y tipo, una línea temporal sobre el calendario mensual navegable y detalles por día. La cronología muestra diez fechas por página y permite avanzar con flechas; desde ahí se registran compras/ventas y dividendos.
-- La página de dividendos incluye una línea temporal agrupada por fecha, un calendario mensual navegable con los importes y detalles de cada cobro, y filtros compartidos por ticker y cartera.
-- El botón global «Resumen» muestra siempre todas las carteras; el submenú de cada cartera tiene accesos separados a su resumen y a sus posiciones. Al seleccionar una cartera, sus movimientos y dividendos quedan limitados a ella.
-- Resumen con gráficos simultáneos por tipo de activo y ticker; en la vista global también muestra la distribución por tipo de cartera. Al seleccionar una cartera, los gráficos se limitan a ella. Incluye evolución histórica estimada e historial filtrable de movimientos y dividendos.
-- Indicador de carga durante la comprobación de sesión y mientras se consultan los datos del resumen, movimientos, dividendos e histórico de cartera.
-- El resumen global incluye la evolución histórica estimada del patrimonio sumando las carteras del usuario, con periodos de 1, 3 y 6 meses, 1 año, YTD, desde el inicio o personalizados y desglose por tipo de activo, ticker o cartera. Al desglosar en varias series, se pueden activar individualmente o seleccionar todas; el resumen de cada cartera muestra su evolución individual.
-- La vista de posiciones permite ordenar por nombre, valor actual y revalorización en euros o porcentaje. Muestra precio medio, precio/valor actual y revalorización por posición y por compra; cada compra se puede editar o borrar, siempre que las operaciones posteriores sigan siendo válidas.
-- La aplicación incluye un favicon SVG para la pestaña del navegador.
-- Los nombres de los activos se consultan en Yahoo Finance y se muestran junto a sus tickers en los gráficos, las posiciones, los movimientos y los dividendos. Se guardan en PostgreSQL para conservarlos si Yahoo Finance falla; si nunca se pudo obtener el nombre, se conserva el ticker y se indica que no está disponible.
-- Los donuts permiten alternar entre importes y porcentajes; el tema oscuro puede activarse desde la página y se recuerda en el navegador.
-- Línea temporal de movimientos con intervalos predefinidos o personalizados y detalle emergente al pasar el cursor.
-- Detalle de cartera con el coste de las posiciones abiertas, su precio y valor de mercado actuales, y la rentabilidad no realizada estimada.
-- Vista de posiciones por cartera, con coste medio, precio/valor actual y revalorización para cada posición; el historial desplegable desglosa estos datos por compra y muestra las unidades abiertas atribuidas a cada compra.
-- Cotizaciones e históricos consultados con `yfinance`; las cotizaciones recientes se almacenan en memoria durante cinco minutos y la última cotización válida y los precios históricos diarios se conservan en PostgreSQL para usarlos si Yahoo Finance no responde. Los nombres de los activos se guardan en PostgreSQL y se actualizan como máximo una vez al día; si Yahoo Finance limita las consultas, se conservan los nombres guardados y se pausa la consulta durante quince minutos. Los precios de mercado en otras divisas se convierten a EUR con tipos de cambio de Yahoo Finance.
-
-Introduce precios de compra y dividendos en EUR. Los precios dependen de la disponibilidad de Yahoo Finance, pueden tener retraso o no estar disponibles para ciertos símbolos, y las consultas pueden limitarse temporalmente. El valor de cartera suma las posiciones abiertas a precio de mercado; no incluye efectivo ni impuestos. La serie histórica es una estimación con precios de cierre ajustados y operaciones registradas, no un extracto contable.
-
-El dinero invertido en el detalle de una cartera es la cantidad que aún mantienes de cada activo multiplicada por su precio medio ponderado de compra; una venta reduce ese coste junto con las unidades. El detalle muestra la revalorización frente al coste de compra y la rentabilidad acumulada al sumar los dividendos registrados. Ambas incluyen importe y porcentaje; la primera usa el coste de las posiciones cotizadas y la segunda el coste de las posiciones abiertas. No incluyen ganancias o pérdidas ya realizadas por ventas. Si falta alguna cotización, la revalorización se calcula parcialmente solo con las posiciones cotizadas y se indica en pantalla; si no hay ninguna cotización disponible, la revalorización queda como desconocida.
+Las tablas principales son `users`, `portfolios`, `assets`, `transactions` y `dividends`. La caché de mercado usa `market_quotes`, `market_asset_names` y `market_price_history`. El esquema se crea al iniciar la aplicación y las actualizaciones aditivas implementadas se aplican de forma idempotente; por ahora no se utiliza Alembic.
 
 ## Configuración
 
 | Variable | Descripción |
 | --- | --- |
-| `DATABASE_URL` | URL SQLAlchemy. Docker Compose la construye a partir de las variables PostgreSQL. |
-| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Base de datos y usuario PostgreSQL. |
-| `POSTGRES_PORT` | Puerto de PostgreSQL publicado solo en localhost (por defecto `5432`). |
-| `SESSION_SECRET` | Secreto para firmar las cookies de sesión. Debe ser largo, aleatorio y privado. |
-| `COOKIE_SECURE` | Activa cookies HTTPS-only. Usa `true` en despliegues HTTPS. |
-| `APP_PORT` | Puerto local publicado por Docker Compose (por defecto `8000`). |
+| `DATABASE_URL` | URL SQLAlchemy. Docker Compose la crea a partir de las variables de PostgreSQL. |
+| `POSTGRES_DB` | Nombre de la base de datos. |
+| `POSTGRES_USER` | Usuario PostgreSQL. |
+| `POSTGRES_PASSWORD` | Contraseña PostgreSQL. |
+| `POSTGRES_PORT` | Puerto publicado en localhost (por defecto `5432`). |
+| `SESSION_SECRET` | Secreto aleatorio para firmar las sesiones; mínimo 32 caracteres. |
+| `COOKIE_SECURE` | Usa `true` para exigir cookies HTTPS en despliegues con TLS. |
+| `APP_PORT` | Puerto web local (por defecto `8000`). |
 
-El esquema de base de datos se crea automáticamente al arrancar. Al iniciar, también se añade de forma idempotente la columna `transactions.bank` en bases de datos existentes, conservando las operaciones previas con el valor vacío. Antes de desplegar detrás de HTTPS, configura `COOKIE_SECURE=true` y usa un proxy inverso que termine TLS.
+Las variables de configuración y credenciales locales deben mantenerse en `.env`, que está excluido de Git. Para producción, configura HTTPS, `COOKIE_SECURE=true`, contraseñas robustas y copias de seguridad del volumen PostgreSQL.
+
+## Pruebas
+
+La suite de pruebas automatizadas se puede ejecutar en el contenedor web:
+
+```bash
+docker compose run --rm --no-deps web python -m unittest app.test_accounting
+```
+
+## Consideraciones sobre los resultados
+
+- Los precios pueden estar retrasados, faltar para ciertos tickers o variar según la bolsa y el símbolo utilizado.
+- El valor mostrado suma las posiciones abiertas a precio de mercado; no incluye efectivo.
+- La evolución histórica es una estimación basada en precios ajustados y operaciones registradas, no un extracto contable.
+- La revalorización no realizada compara valor de mercado y coste de las posiciones abiertas. La rentabilidad con dividendos suma los dividendos registrados; ninguna de las dos métricas representa por sí sola el resultado fiscal completo.
+- Introduce los precios de compra y los dividendos en EUR. La aplicación no calcula impuestos ni comisiones de operación.

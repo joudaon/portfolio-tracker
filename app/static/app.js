@@ -1,5 +1,21 @@
 document.addEventListener("click", (event) => {
   if (!$("#profile-menu").contains(event.target)) setProfileMenuOpen(false);
+  const editDividendButton = event.target.closest("[data-edit-dividend]");
+  if (editDividendButton) {
+    const dividend = dividends.find(
+      (item) => item.id === Number(editDividendButton.dataset.editDividend)
+    );
+    if (dividend) openDataForm("dividend", null, dividend);
+    return;
+  }
+  const deleteDividendButton = event.target.closest("[data-delete-dividend]");
+  if (deleteDividendButton) {
+    deleteDividend(
+      Number(deleteDividendButton.dataset.deleteDividend),
+      deleteDividendButton.dataset.dividendTicker
+    );
+    return;
+  }
   const editTransactionButton = event.target.closest("[data-edit-transaction]");
   if (editTransactionButton) {
     const transaction = transactions.find(

@@ -14,38 +14,46 @@ from app.main import (
     Asset,
     Base,
     Dividend,
+    DividendInput,
     MarketAssetName,
     MarketPriceHistory,
     MarketQuote,
+    PasswordChangeInput,
     Portfolio,
     Transaction,
     TransactionInput,
     ThemePreferenceInput,
     User,
     calculate_positions,
+    change_password,
     current_asset_name,
     create_transaction,
     delete_portfolio,
     delete_position,
     ensure_transaction_bank_column,
     ensure_user_theme_column,
+    fundamental_analysis,
     history_period_for_span,
     market_asset_names,
     me,
     list_transactions,
     overview,
     open_tickers_for_portfolio,
+    analyze_ticker,
     portfolio_payload,
+    password_hasher,
     portfolio_history,
     portfolio_history_data,
     resolve_asset_names,
     resolve_market_history,
     resolve_market_quotes,
     remove_transaction,
+    remove_dividend,
     subtract_months,
     total_portfolio_history,
     update_auth_preferences,
     update_transaction,
+    update_dividend,
 )
 
 
@@ -81,6 +89,132 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(payload["asset_types"], [])
         self.assertEqual(payload["strategies"], [])
         engine.dispose()
+
+
+class PasswordChangeTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+        self.user = User(
+            email="owner@example.com",
+            password_hash=password_hasher.hash("current-secret"),
+        )
+        self.db.add(self.user)
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def test_password_change_requires_the_current_password(self):
+        with self.assertRaises(HTTPException) as error:
+            change_password(
+                PasswordChangeInput(
+                    current_password="incorrect",
+                    new_password="replacement-secret",
+                ),
+                self.user,
+                self.db,
+            )
+
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertTrue(password_hasher.verify(self.user.password_hash, "current-secret"))
+
+    def test_password_change_hashes_a_new_password_of_at_least_eight_characters(self):
+        with self.assertRaises(ValidationError):
+            PasswordChangeInput(current_password="current-secret", new_password="short")
+
+        result = change_password(
+            PasswordChangeInput(
+                current_password="current-secret",
+                new_password="replacement-secret",
+            ),
+            self.user,
+            self.db,
+        )
+
+        self.assertEqual(result, {"ok": True})
+        self.assertNotEqual(self.user.password_hash, "replacement-secret")
+        self.assertTrue(password_hasher.verify(self.user.password_hash, "replacement-secret"))
+
+
+class FundamentalAnalysisTests(unittest.TestCase):
+    def test_analysis_maps_fundamentals_and_caches_provider_data(self):
+        provider_info = {
+            "longName": "Example Holdings",
+            "currency": "USD",
+            "regularMarketPrice": 123.45,
+            "trailingPE": 18.2,
+            "dividendYield": 0.025,
+            "marketCap": 1_500_000_000,
+            "fiftyTwoWeekLow": 90.0,
+            "fiftyTwoWeekHigh": 130.0,
+            "profitMargins": float("nan"),
+            "sector": "Technology",
+        }
+        with patch("app.services.market_data._fundamental_cache", {}):
+            with patch("app.services.market_data.yf.Ticker") as ticker_factory:
+                ticker_factory.return_value.get_info.return_value = provider_info
+
+                result = fundamental_analysis("EXMP")
+                cached_result = fundamental_analysis("EXMP")
+
+        self.assertEqual(result["name"], "Example Holdings")
+        self.assertEqual(result["price"], 123.45)
+        self.assertEqual(result["trailing_pe"], 18.2)
+        self.assertEqual(result["dividend_yield"], 0.025)
+        self.assertEqual(result["market_cap"], 1_500_000_000)
+        self.assertIsNone(result["profit_margin"])
+        self.assertFalse(result["stale"])
+        self.assertEqual(cached_result["retrieved_at"], result["retrieved_at"])
+        ticker_factory.assert_called_once_with("EXMP")
+
+    def test_analysis_uses_recent_stale_cache_when_yahoo_rate_limits(self):
+        cached_data = {
+            "ticker": "EXMP",
+            "retrieved_at": "2026-12-05T12:00:00+00:00",
+            "stale": False,
+        }
+        with patch(
+            "app.services.market_data._fundamental_cache",
+            {"EXMP": (99.0, cached_data)},
+        ):
+            with patch("app.services.market_data._fundamental_retry_after", 0.0):
+                with patch("app.services.market_data.time.monotonic", return_value=1000.0):
+                    with patch("app.services.market_data.yf.Ticker") as ticker_factory:
+                        ticker_factory.return_value.get_info.side_effect = YFRateLimitError
+                        result = fundamental_analysis("EXMP")
+                        cached_result = fundamental_analysis("EXMP")
+
+        self.assertTrue(result["stale"])
+        self.assertTrue(cached_result["stale"])
+        self.assertFalse(cached_data["stale"])
+        ticker_factory.assert_called_once_with("EXMP")
+
+    def test_analysis_returns_none_for_tickers_without_fundamental_data(self):
+        with patch("app.services.market_data._fundamental_cache", {}):
+            with patch("app.services.market_data.yf.Ticker") as ticker_factory:
+                ticker_factory.return_value.get_info.return_value = {}
+                self.assertIsNone(fundamental_analysis("UNKNOWN"))
+
+    def test_analysis_endpoint_validates_tickers_and_surfaces_rate_limits(self):
+        user = User(email="owner@example.com", password_hash="unused")
+        with patch("app.main.fundamental_analysis") as provider:
+            with self.assertRaises(HTTPException) as invalid_error:
+                analyze_ticker("BAD!", user)
+            provider.assert_not_called()
+        self.assertEqual(invalid_error.exception.status_code, 422)
+
+        expected = {"ticker": "AAPL", "price": 123.45}
+        with patch("app.main.fundamental_analysis", return_value=expected) as provider:
+            self.assertEqual(analyze_ticker("aapl", user), expected)
+            provider.assert_called_once_with("AAPL")
+
+        with patch("app.main.fundamental_analysis", side_effect=YFRateLimitError):
+            with self.assertRaises(HTTPException) as rate_limit_error:
+                analyze_ticker("AAPL", user)
+        self.assertEqual(rate_limit_error.exception.status_code, 503)
 
 
 class AssetNameTests(unittest.TestCase):
@@ -203,6 +337,126 @@ class AssetNameTests(unittest.TestCase):
             self.assertEqual(payload["retry_after_seconds"], 0)
             resolve.assert_called_once_with(["IBE.MC", "SAN.MC"], db)
         engine.dispose()
+
+
+class DividendManagementTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+        self.owner = User(email="owner@example.com", password_hash="unused")
+        self.other_user = User(email="other@example.com", password_hash="unused")
+        self.db.add_all([self.owner, self.other_user])
+        self.db.commit()
+        self.portfolio = Portfolio(
+            user_id=self.owner.id,
+            name="Dividendos",
+            strategy="Dividendos",
+        )
+        self.empty_portfolio = Portfolio(
+            user_id=self.owner.id,
+            name="Largo plazo",
+            strategy="Largo plazo",
+        )
+        self.other_portfolio = Portfolio(
+            user_id=self.other_user.id,
+            name="Otra",
+            strategy="Otra",
+        )
+        self.db.add_all([self.portfolio, self.empty_portfolio, self.other_portfolio])
+        self.db.commit()
+        self.dividend = Dividend(
+            user_id=self.owner.id,
+            portfolio_id=self.portfolio.id,
+            ticker="ACME",
+            amount=Decimal("5"),
+            paid_at=date(2026, 2, 1),
+            notes="Original",
+        )
+        self.other_dividend = Dividend(
+            user_id=self.other_user.id,
+            portfolio_id=self.other_portfolio.id,
+            ticker="BETA",
+            amount=Decimal("3"),
+            paid_at=date(2026, 2, 2),
+        )
+        self.db.add_all([self.dividend, self.other_dividend])
+        self.db.add_all([
+            Transaction(
+                user_id=self.owner.id,
+                portfolio_id=self.portfolio.id,
+                ticker="ACME",
+                side="BUY",
+                quantity=Decimal("1"),
+                price=Decimal("100"),
+                traded_at=date(2026, 1, 1),
+            ),
+            Transaction(
+                user_id=self.owner.id,
+                portfolio_id=self.portfolio.id,
+                ticker="ACME",
+                side="SELL",
+                quantity=Decimal("1"),
+                price=Decimal("110"),
+                traded_at=date(2026, 1, 2),
+            ),
+        ])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def test_editing_same_closed_position_updates_dividend_details(self):
+        result = update_dividend(
+            self.dividend.id,
+            DividendInput(
+                portfolio_id=self.portfolio.id,
+                ticker="acme",
+                amount=Decimal("7.5"),
+                paid_at=date(2026, 3, 1),
+                notes="  Corregido  ",
+            ),
+            self.owner,
+            self.db,
+        )
+
+        updated = self.db.get(Dividend, self.dividend.id)
+        self.assertEqual(result, {"id": self.dividend.id})
+        self.assertEqual(updated.ticker, "ACME")
+        self.assertEqual(updated.amount, Decimal("7.5"))
+        self.assertEqual(updated.paid_at, date(2026, 3, 1))
+        self.assertEqual(updated.notes, "Corregido")
+
+    def test_editing_dividend_cannot_move_it_to_a_portfolio_without_an_open_position(self):
+        with self.assertRaises(HTTPException) as error:
+            update_dividend(
+                self.dividend.id,
+                DividendInput(
+                    portfolio_id=self.empty_portfolio.id,
+                    ticker="ACME",
+                    amount=Decimal("7"),
+                    paid_at=date(2026, 3, 1),
+                ),
+                self.owner,
+                self.db,
+            )
+
+        self.assertEqual(error.exception.status_code, 422)
+        self.assertEqual(self.db.get(Dividend, self.dividend.id).portfolio_id, self.portfolio.id)
+
+    def test_dividend_deletion_is_scoped_to_its_owner(self):
+        with self.assertRaises(HTTPException) as error:
+            remove_dividend(self.other_dividend.id, self.owner, self.db)
+        self.assertEqual(error.exception.status_code, 404)
+        self.assertIsNotNone(self.db.get(Dividend, self.other_dividend.id))
+
+        self.assertEqual(remove_dividend(self.dividend.id, self.owner, self.db), {"ok": True})
+        self.assertIsNone(self.db.get(Dividend, self.dividend.id))
 
 
 class PositionAccountingTests(unittest.TestCase):

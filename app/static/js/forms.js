@@ -9,17 +9,20 @@ function showPage(name) {
   updatePageContext();
 }
 
-function openDataForm(kind, transaction = null) {
+function openDataForm(kind, transaction = null, dividend = null) {
   if (kind !== "portfolio" && overviewData.portfolios.length === 0) {
     showToast("Crea primero una cartera para registrar tus datos.", true);
     openDataForm("portfolio");
     return;
   }
+  const editingDividend = kind === "dividend" && Boolean(dividend);
   const availablePortfolios = selectedPortfolioId
     ? overviewData.portfolios.filter((portfolio) => portfolio.id === selectedPortfolioId)
     : overviewData.portfolios;
-  const dividendPortfolios = availablePortfolios.filter((portfolio) => portfolio.positions.length > 0);
-  if (kind === "dividend" && dividendPortfolios.length === 0) {
+  const dividendPortfolios = availablePortfolios.filter((portfolio) =>
+    portfolio.positions.length > 0 || editingDividend && portfolio.id === dividend.portfolio_id
+  );
+  if (kind === "dividend" && !editingDividend && dividendPortfolios.length === 0) {
     showToast(
       selectedPortfolioId
         ? "Registra primero una compra en esta cartera para poder añadir dividendos."
@@ -28,11 +31,12 @@ function openDataForm(kind, transaction = null) {
     );
     return;
   }
-  const selectedDividendPortfolio = dividendPortfolios.find((portfolio) => portfolio.id === selectedPortfolioId)
+  const selectedDividendPortfolio = dividendPortfolios.find((portfolio) => portfolio.id === dividend?.portfolio_id)
+    || dividendPortfolios.find((portfolio) => portfolio.id === selectedPortfolioId)
     || dividendPortfolios[0];
   const formPortfolios = kind === "dividend" ? dividendPortfolios : availablePortfolios;
   const portfolioOptions = formPortfolios.map((portfolio) => `
-    <option value="${portfolio.id}" ${transaction?.portfolio_id === portfolio.id || kind === "dividend" && portfolio.id === selectedDividendPortfolio.id ? "selected" : ""}>${esc(portfolio.name)}</option>
+    <option value="${portfolio.id}" ${transaction?.portfolio_id === portfolio.id || dividend?.portfolio_id === portfolio.id || kind === "dividend" && !dividend && portfolio.id === selectedDividendPortfolio.id ? "selected" : ""}>${esc(portfolio.name)}</option>
   `).join("");
   const today = new Date().toISOString().slice(0, 10);
   const form = $("#data-form");
@@ -62,19 +66,23 @@ function openDataForm(kind, transaction = null) {
       <label>Fecha<input name="traded_at" required type="date" value="${esc(transaction?.traded_at || today)}"></label>
       <button class="button button-accent button-full" type="submit">${transaction ? "Guardar cambios" : "Guardar movimiento"} ${uiIcon("arrow-up-right", 16)}</button>`;
   } else {
-    $("#form-title").textContent = "Añadir dividendo";
-    $("#form-description").textContent = "Guarda un ingreso por dividendos en tu historial.";
+    $("#form-title").textContent = editingDividend ? "Editar dividendo" : "Añadir dividendo";
+    $("#form-description").textContent = editingDividend
+      ? "Corrige los datos de este ingreso en tu historial."
+      : "Guarda un ingreso por dividendos en tu historial.";
     form.innerHTML = `
       <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
-      <label>Ticker<select name="ticker" required>${dividendTickerOptions(selectedDividendPortfolio.id)}</select></label>
-      <label>Importe recibido (€)<input name="amount" required type="number" min="0.00000001" step="any" placeholder="24,50"></label>
-      <label>Fecha de cobro<input name="paid_at" required type="date" value="${today}"></label>
-      <label class="full-width">Notas (opcional)<input name="notes" maxlength="250" placeholder="Ej. Dividendo trimestral"></label>
-      <button class="button button-accent button-full" type="submit">Guardar dividendo ${uiIcon("arrow-up-right", 16)}</button>`;
+      <label>Ticker<select name="ticker" required>${dividendTickerOptions(selectedDividendPortfolio.id, dividend?.ticker || "")}</select></label>
+      <label>Importe recibido (€)<input name="amount" required type="number" min="0.00000001" step="any" placeholder="24,50" value="${dividend ? esc(dividend.amount) : ""}"></label>
+      <label>Fecha de cobro<input name="paid_at" required type="date" value="${esc(dividend?.paid_at || today)}"></label>
+      <label class="full-width">Notas (opcional)<input name="notes" maxlength="250" placeholder="Ej. Dividendo trimestral" value="${esc(dividend?.notes || "")}"></label>
+      <button class="button button-accent button-full" type="submit">${editingDividend ? "Guardar cambios" : "Guardar dividendo"} ${uiIcon("arrow-up-right", 16)}</button>`;
   }
   form.dataset.kind = kind;
   if (transaction) form.dataset.transactionId = String(transaction.id);
   else delete form.dataset.transactionId;
+  if (editingDividend) form.dataset.dividendId = String(dividend.id);
+  else delete form.dataset.dividendId;
   if (kind === "transaction") {
     const tickerInput = form.querySelector('[name="ticker"]');
     const assetTypeSelect = form.querySelector('[name="asset_type"]');
@@ -114,25 +122,28 @@ $("#data-form").addEventListener("submit", async (event) => {
   const values = Object.fromEntries(new FormData(form));
   const kind = form.dataset.kind;
   const transactionId = form.dataset.transactionId;
+  const dividendId = form.dataset.dividendId;
   const editingTransaction = kind === "transaction" && Boolean(transactionId);
+  const editingDividend = kind === "dividend" && Boolean(dividendId);
   const endpoint = kind === "portfolio"
     ? "/api/portfolios"
     : kind === "transaction"
       ? editingTransaction ? `/api/transactions/${transactionId}` : "/api/transactions"
-      : "/api/dividends";
+      : editingDividend ? `/api/dividends/${dividendId}` : "/api/dividends";
   try {
     await api(endpoint, {
-      method: editingTransaction ? "PATCH" : "POST",
+      method: editingTransaction || editingDividend ? "PATCH" : "POST",
       body: JSON.stringify(values),
     });
     closeModals();
     await loadWorkspace();
+    if (currentPage === "positions") renderPositions();
     showToast(
       kind === "portfolio"
         ? "Cartera creada correctamente."
         : kind === "transaction"
           ? editingTransaction ? "Movimiento actualizado." : "Movimiento guardado."
-          : "Dividendo guardado."
+          : editingDividend ? "Dividendo actualizado." : "Dividendo guardado."
     );
   } catch (error) {
     showToast(error.message, true);
@@ -150,6 +161,40 @@ $("#profile-menu-trigger").addEventListener("click", () => {
 $("#profile-theme-select").addEventListener("change", (event) => {
   setThemePreference(event.currentTarget.value);
 });
+$("#change-password-button").addEventListener("click", () => {
+  setProfileMenuOpen(false);
+  $("#password-form").reset();
+  $("#password-modal").classList.remove("hidden");
+  $("#password-form").elements.current_password.focus();
+});
+$("#password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = Object.fromEntries(new FormData(form));
+  if (values.new_password !== values.confirm_password) {
+    showToast("Las nuevas contraseñas no coinciden.", true);
+    form.elements.confirm_password.focus();
+    return;
+  }
+  const button = $("#password-submit");
+  button.disabled = true;
+  try {
+    await api("/api/auth/password", {
+      method: "PATCH",
+      body: JSON.stringify({
+        current_password: values.current_password,
+        new_password: values.new_password,
+      }),
+    });
+    form.reset();
+    closeModals();
+    showToast("Contraseña actualizada correctamente.");
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
 $$("[data-close]").forEach((button) => button.addEventListener("click", closeModals));
 $("#composition-mode-toggle").addEventListener("click", (event) => {
   compositionMode = compositionMode === "value" ? "percentage" : "value";
@@ -160,6 +205,7 @@ $("#composition-mode-toggle").addEventListener("click", (event) => {
 $("#auth-switch").addEventListener("click", () => setAuthMode(authMode === "signup" ? "login" : "signup"));
 $("#auth-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModals(); });
 $("#form-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModals(); });
+$("#password-modal").addEventListener("click", (event) => { if (event.target === event.currentTarget) closeModals(); });
 $("#confirm-modal").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) settleConfirmation(false);
 });
@@ -259,6 +305,25 @@ async function deleteTransaction(transactionId, ticker) {
     await loadWorkspace();
     if (!$("#page-positions").classList.contains("hidden")) renderPositions(ticker);
     showToast(`Compra de ${ticker} eliminada.`);
+  } catch (error) {
+    showToast(error.message, true);
+  }
+}
+
+async function deleteDividend(dividendId, ticker) {
+  const dividend = dividends.find((item) => item.id === dividendId);
+  if (!dividend) return;
+  const confirmed = await requestConfirmation(
+    "¿Borrar este dividendo?",
+    `Se eliminará el abono de ${money(dividend.amount)} de ${ticker} registrado el ${formatDate(dividend.paid_at)}.`,
+    "Borrar dividendo"
+  );
+  if (!confirmed) return;
+  try {
+    await api(`/api/dividends/${dividendId}`, { method: "DELETE" });
+    await loadWorkspace();
+    if (!$("#page-positions").classList.contains("hidden")) renderPositions(ticker);
+    showToast(`Dividendo de ${ticker} eliminado.`);
   } catch (error) {
     showToast(error.message, true);
   }

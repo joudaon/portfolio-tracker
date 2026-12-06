@@ -32,6 +32,114 @@ _history_cache: dict[
 ] = {}
 HISTORY_CACHE_SECONDS = 1800
 HISTORY_EMPTY_CACHE_SECONDS = 300
+_fundamental_cache: dict[str, tuple[float, dict | None]] = {}
+_fundamental_lock = threading.Lock()
+FUNDAMENTAL_CACHE_SECONDS = 900
+FUNDAMENTAL_STALE_CACHE_SECONDS = 86400
+FUNDAMENTAL_RATE_LIMIT_COOLDOWN_SECONDS = 900
+_fundamental_retry_after = 0.0
+
+
+def _stale_fundamental(
+    cached: tuple[float, dict | None] | None,
+    now: float,
+) -> dict | None:
+    if cached is None or cached[1] is None:
+        return None
+    age = now - cached[0]
+    if age < FUNDAMENTAL_CACHE_SECONDS or age >= FUNDAMENTAL_STALE_CACHE_SECONDS:
+        return None
+    data = cached[1].copy()
+    data["stale"] = True
+    return data
+
+
+def _info_number(info: dict, *keys: str) -> float | None:
+    for key in keys:
+        value = info.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number):
+            return number
+    return None
+
+
+def fundamental_analysis(ticker: str) -> dict | None:
+    global _fundamental_retry_after
+    now = time.monotonic()
+    with _fundamental_lock:
+        cached = _fundamental_cache.get(ticker)
+        if cached and now - cached[0] < FUNDAMENTAL_CACHE_SECONDS:
+            return cached[1].copy() if cached[1] is not None else None
+        if now < _fundamental_retry_after:
+            stale_data = _stale_fundamental(cached, now)
+            if stale_data is not None:
+                return stale_data
+            raise YFRateLimitError()
+
+    try:
+        info = yf.Ticker(ticker).get_info()
+    except YFRateLimitError:
+        with _fundamental_lock:
+            _fundamental_retry_after = max(
+                _fundamental_retry_after,
+                time.monotonic() + FUNDAMENTAL_RATE_LIMIT_COOLDOWN_SECONDS,
+            )
+            stale_data = _stale_fundamental(cached, time.monotonic())
+        if stale_data is not None:
+            logger.warning("Se devuelve el análisis temporal en caché de %s", ticker)
+            return stale_data
+        raise
+
+    data = None
+    if isinstance(info, dict) and info:
+        metrics = {
+            "price": _info_number(info, "currentPrice", "regularMarketPrice", "previousClose"),
+            "previous_close": _info_number(info, "previousClose"),
+            "trailing_pe": _info_number(info, "trailingPE"),
+            "forward_pe": _info_number(info, "forwardPE"),
+            "dividend_yield": _info_number(info, "dividendYield", "trailingAnnualDividendYield"),
+            "dividend_rate": _info_number(info, "dividendRate"),
+            "market_cap": _info_number(info, "marketCap"),
+            "trailing_eps": _info_number(info, "trailingEps"),
+            "forward_eps": _info_number(info, "forwardEps"),
+            "price_to_book": _info_number(info, "priceToBook"),
+            "beta": _info_number(info, "beta"),
+            "week_52_low": _info_number(info, "fiftyTwoWeekLow"),
+            "week_52_high": _info_number(info, "fiftyTwoWeekHigh"),
+            "revenue_growth": _info_number(info, "revenueGrowth"),
+            "earnings_growth": _info_number(info, "earningsGrowth"),
+            "profit_margin": _info_number(info, "profitMargins"),
+            "operating_margin": _info_number(info, "operatingMargins"),
+            "return_on_equity": _info_number(info, "returnOnEquity"),
+            "debt_to_equity": _info_number(info, "debtToEquity"),
+            "enterprise_to_ebitda": _info_number(info, "enterpriseToEbitda"),
+        }
+        name = info.get("longName") or info.get("shortName")
+        name = name.strip() if isinstance(name, str) and name.strip() else None
+        currency = info.get("currency")
+        sector = info.get("sector")
+        industry = info.get("industry")
+        if name or sector or industry or any(value is not None for value in metrics.values()):
+            data = {
+                "ticker": ticker,
+                "name": name or ticker,
+                "currency": currency if isinstance(currency, str) else None,
+                "sector": sector if isinstance(sector, str) else None,
+                "industry": industry if isinstance(industry, str) else None,
+                **metrics,
+                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "stale": False,
+            }
+
+    with _fundamental_lock:
+        _fundamental_cache[ticker] = (time.monotonic(), data)
+        _fundamental_retry_after = 0.0
+    return data.copy() if data is not None else None
 
 
 def current_asset_name(ticker: str) -> str | None:

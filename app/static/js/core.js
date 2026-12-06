@@ -94,6 +94,13 @@ function signedMoney(value) {
   return Number(value) > 0 ? `+${amount}` : Number(value) < 0 ? `-${amount}` : amount;
 }
 
+function dividendActionsMarkup(dividend) {
+  return `<div class="position-purchase-actions">
+    <button type="button" class="position-edit-link" data-edit-dividend="${dividend.id}" aria-label="Editar dividendo de ${esc(dividend.ticker)}" title="Editar dividendo">${uiIcon("pencil", 14)}</button>
+    <button type="button" class="position-delete-link" data-delete-dividend="${dividend.id}" data-dividend-ticker="${esc(dividend.ticker)}" aria-label="Borrar dividendo de ${esc(dividend.ticker)}">${uiIcon("trash", 13, "leading-icon")}Borrar</button>
+  </div>`;
+}
+
 function trendClass(value) {
   return value === null || value === undefined ? "" : Number(value) > 0 ? "change-up" : Number(value) < 0 ? "change-down" : "";
 }
@@ -253,6 +260,7 @@ function openAuth(mode) {
 function closeModals() {
   $("#auth-modal").classList.add("hidden");
   $("#form-modal").classList.add("hidden");
+  $("#password-modal").classList.add("hidden");
   if (confirmationResolver) settleConfirmation(false);
   else $("#confirm-modal").classList.add("hidden");
 }

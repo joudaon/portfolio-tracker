@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
@@ -15,6 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
+from yfinance.exceptions import YFException, YFRateLimitError, YFTickerMissingError
 
 from app.database import (
     SessionLocal,
@@ -33,6 +36,7 @@ from app.models import (
     MarketAssetName,
     MarketPriceHistory,
     MarketQuote,
+    PasswordChangeInput,
     Portfolio,
     PortfolioInput,
     SignupInput,
@@ -58,6 +62,7 @@ from app.services.market_data import (
     asset_name_retry_after_seconds,
     current_asset_name,
     current_quote,
+    fundamental_analysis,
     history_in_euros,
     resolve_asset_names,
     resolve_market_history,
@@ -65,6 +70,7 @@ from app.services.market_data import (
 )
 from app.services.portfolio import portfolio_payload
 
+logger = logging.getLogger(__name__)
 SESSION_SECRET = os.getenv("SESSION_SECRET", "")
 if len(SESSION_SECRET) < 32:
     raise RuntimeError("Configura SESSION_SECRET con al menos 32 caracteres aleatorios")
@@ -109,6 +115,22 @@ def user_transactions(db: Session, user_id: int, portfolio_id: int | None = None
     if portfolio_id is not None:
         query = query.where(Transaction.portfolio_id == portfolio_id)
     return list(db.scalars(query))
+
+
+def validate_dividend_position(
+    db: Session,
+    user_id: int,
+    portfolio_id: int,
+    ticker: str,
+) -> None:
+    if ticker not in open_tickers_for_portfolio(
+        user_transactions(db, user_id, portfolio_id), portfolio_id
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="El ticker debe tener una posición abierta en la cartera seleccionada",
+        )
+
 
 @app.get("/")
 def home():
@@ -166,6 +188,21 @@ def update_auth_preferences(
     user.theme_preference = data.theme_preference
     db.commit()
     return {"theme_preference": user.theme_preference}
+
+
+@app.patch("/api/auth/password")
+def change_password(
+    data: PasswordChangeInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        password_hasher.verify(user.password_hash, data.current_password)
+    except (InvalidHashError, VerifyMismatchError):
+        raise HTTPException(status_code=400, detail="La contraseña actual no es correcta")
+    user.password_hash = password_hasher.hash(data.new_password)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/overview")
@@ -235,6 +272,35 @@ def market_asset_names(
         "unavailable_tickers": sorted(tickers - names.keys()),
         "retry_after_seconds": asset_name_retry_after_seconds(),
     }
+
+
+@app.get("/api/analysis/{ticker}")
+def analyze_ticker(
+    ticker: str,
+    user: User = Depends(require_user),
+):
+    ticker = ticker.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9.^=-]{1,20}", ticker):
+        raise HTTPException(status_code=422, detail="Introduce un ticker válido")
+    try:
+        analysis = fundamental_analysis(ticker)
+    except YFTickerMissingError as error:
+        raise HTTPException(status_code=404, detail=f"No se encontraron datos para {ticker}") from error
+    except YFRateLimitError as error:
+        logger.warning("Yahoo Finance limitó el análisis de %s", ticker)
+        raise HTTPException(
+            status_code=503,
+            detail="Yahoo Finance limitó las consultas. Inténtalo de nuevo más tarde.",
+        ) from error
+    except YFException as error:
+        logger.warning("No se pudo obtener el análisis de %s: %s", ticker, error)
+        raise HTTPException(
+            status_code=502,
+            detail="No se pudieron obtener los datos fundamentales del proveedor.",
+        ) from error
+    if analysis is None:
+        raise HTTPException(status_code=404, detail=f"No se encontraron datos para {ticker}")
+    return analysis
 
 
 @app.post("/api/portfolios", status_code=201)
@@ -487,13 +553,7 @@ def create_dividend(
     db: Session = Depends(get_db),
 ):
     owned_portfolio(db, user.id, data.portfolio_id)
-    if data.ticker not in open_tickers_for_portfolio(
-        user_transactions(db, user.id, data.portfolio_id), data.portfolio_id
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="El ticker debe tener una posición abierta en la cartera seleccionada",
-        )
+    validate_dividend_position(db, user.id, data.portfolio_id, data.ticker)
     dividend = Dividend(
         user_id=user.id,
         portfolio_id=data.portfolio_id,
@@ -506,6 +566,52 @@ def create_dividend(
     db.commit()
     db.refresh(dividend)
     return {"id": dividend.id}
+
+
+@app.patch("/api/dividends/{dividend_id}")
+def update_dividend(
+    dividend_id: int,
+    data: DividendInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    dividend = db.scalar(
+        select(Dividend).where(
+            Dividend.id == dividend_id,
+            Dividend.user_id == user.id,
+        )
+    )
+    if dividend is None:
+        raise HTTPException(status_code=404, detail="No se encontró ese dividendo")
+    owned_portfolio(db, user.id, data.portfolio_id)
+    if (dividend.portfolio_id, dividend.ticker) != (data.portfolio_id, data.ticker):
+        validate_dividend_position(db, user.id, data.portfolio_id, data.ticker)
+    dividend.portfolio_id = data.portfolio_id
+    dividend.ticker = data.ticker
+    dividend.amount = data.amount
+    dividend.paid_at = data.paid_at
+    dividend.notes = data.notes.strip()
+    db.commit()
+    return {"id": dividend.id}
+
+
+@app.delete("/api/dividends/{dividend_id}")
+def remove_dividend(
+    dividend_id: int,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    dividend = db.scalar(
+        select(Dividend).where(
+            Dividend.id == dividend_id,
+            Dividend.user_id == user.id,
+        )
+    )
+    if dividend is None:
+        raise HTTPException(status_code=404, detail="No se encontró ese dividendo")
+    db.delete(dividend)
+    db.commit()
+    return {"ok": True}
 
 @app.get("/api/history")
 def total_portfolio_history(

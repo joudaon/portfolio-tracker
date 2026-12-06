@@ -118,6 +118,42 @@ footer { display: flex; align-items: center; justify-content: space-between; max
 .dividend-filter-toolbar, .transaction-filter-toolbar { margin-bottom: 13px; }
 .dividend-history-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin-bottom: 14px; }
 .dividend-timeline-panel, .dividend-calendar-panel { min-width: 0; padding: 19px; }
+.analysis-search { display: grid; gap: 8px; margin-bottom: 12px; padding: 16px; }
+.analysis-search > label { color: #47534b; font-size: 11px; font-weight: 700; }
+.analysis-search-control { display: flex; gap: 9px; }
+.analysis-search-control input { min-width: 0; flex: 1; padding: 11px 12px; border: 1px solid #e3e8e2; border-radius: 8px; outline: 0; background: #fff; color: #354139; font-size: 12px; }
+.analysis-search-control input:focus { border-color: #95bd68; }
+.analysis-status { margin: 0 0 13px; color: #7d8780; font-size: 11px; }
+.analysis-status.error { color: #a95240; }
+.analysis-company { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; padding: 18px; }
+.analysis-company h2 { margin: 5px 0 3px; font: 700 18px Manrope,sans-serif; }
+.analysis-company p, .analysis-company > small { margin: 0; color: #8b948d; font-size: 10px; }
+.analysis-company > small { text-align: right; }
+.analysis-company > small.stale { color: #a97931; }
+.analysis-key-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.analysis-key-card { min-width: 0; min-height: 116px; padding: 16px; border: 1px solid #e9ece8; border-radius: 12px; background: #fff; }
+.analysis-key-card.primary { border-color: #263d2e; background: #223b2d; color: #fff; }
+.analysis-key-card > small, .analysis-detail-card > small { display: block; color: #8a948c; font-size: 9px; font-weight: 800; letter-spacing: .55px; text-transform: uppercase; }
+.analysis-key-card.primary > small { color: #c3d1c4; }
+.analysis-key-card > strong { display: block; margin-top: 15px; overflow: hidden; font: 700 21px Manrope,sans-serif; letter-spacing: -.5px; text-overflow: ellipsis; white-space: nowrap; }
+.analysis-key-card > span { display: block; margin-top: 5px; color: #99a29b; font-size: 9px; }
+.analysis-key-card.primary > span { color: #bdc9bf; }
+.analysis-section-heading { display: flex; align-items: center; margin: 21px 0 10px; }
+.analysis-section-heading h2 { margin: 0; font: 700 14px Manrope,sans-serif; }
+.analysis-section-heading p { margin: 5px 0 0; color: #909992; font-size: 10px; }
+.analysis-detail-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.analysis-detail-card { min-width: 0; padding: 14px; border: 1px solid #e9ece8; border-radius: 10px; background: #fff; }
+.analysis-detail-card > strong { display: block; margin-top: 9px; overflow-wrap: anywhere; color: #354139; font: 700 14px Manrope,sans-serif; }
+.analysis-disclaimer { margin: 13px 0 0; color: #909992; font-size: 10px; line-height: 1.6; }
+:root.dark-theme .analysis-search > label { color: #dce5de; }
+:root.dark-theme .analysis-search-control input { border-color: #39463d; background: #202a23; color: #dce5de; }
+:root.dark-theme .analysis-company h2, :root.dark-theme .analysis-section-heading h2 { color: #e6ece7; }
+:root.dark-theme .analysis-company > small.stale { color: #e2bd78; }
+:root.dark-theme .analysis-key-card, :root.dark-theme .analysis-detail-card { border-color: #344139; background: #1b241e; }
+:root.dark-theme .analysis-key-card.primary { border-color: #263d2e; background: #223b2d; color: #fff; }
+:root.dark-theme .analysis-detail-card > strong { color: #dce5de; }
+@media (max-width: 950px) { .analysis-key-metrics, .analysis-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .analysis-search-control { align-items: stretch; flex-direction: column; }.analysis-search-control .button { width: 100%; }.analysis-company { align-items: flex-start; flex-direction: column; }.analysis-company > small { text-align: left; }.analysis-key-card { min-height: 104px; padding: 13px; }.analysis-key-card > strong { font-size: 18px; }.analysis-detail-card { padding: 12px; } }
 .dividend-timeline-panel .timeline-scroll { margin-top: 10px; }
 .dividend-timeline-empty { display: grid; min-height: 100px; place-items: center; color: #879188; text-align: center; font-size: 11px; }
 .dividend-calendar-nav { display: flex; align-items: center; gap: 8px; }
@@ -276,6 +312,8 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .profile-theme-menu select { width: 100%; padding: 9px 10px; border: 1px solid #e3e8e2; border-radius: 8px; outline: 0; background: #fff; color: #354139; font-size: 11px; }
 .profile-theme-menu select:focus { border-color: #95bd68; }
 .profile-theme-menu small { color: #939c95; font-size: 9px; line-height: 1.4; }
+.profile-password-button { display: flex; width: 100%; align-items: center; gap: 7px; margin-top: 3px; padding: 9px 0 1px; border: 0; border-top: 1px solid #edf0ec; background: transparent; color: #48653b; text-align: left; font-size: 11px; font-weight: 700; cursor: pointer; }
+.profile-password-button:hover { color: #789c55; }
 .portfolio-history-panel { margin-top: 16px; padding: 19px; }
 .portfolio-history-panel .history-chart { height: 270px; margin-top: 8px; }
 .portfolio-positions-section { margin-top: 16px; }
@@ -312,7 +350,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .positions-count { margin: -10px 0 14px; color: #879188; font-size: 11px; }
 .position-history-list { display: grid; gap: 10px; }
 .position-history-card { overflow: hidden; border: 1px solid #e9ece8; border-radius: 11px; background: #fff; }
-.position-history-summary { display: grid; grid-template-columns: minmax(135px, 1.35fr) repeat(4, minmax(80px, .8fr)) auto; align-items: center; gap: 12px; padding: 15px 17px; cursor: pointer; list-style: none; }
+.position-history-summary { display: grid; grid-template-columns: minmax(135px, 1.35fr) repeat(5, minmax(88px, .8fr)) auto; align-items: center; gap: 12px; padding: 15px 17px; cursor: pointer; list-style: none; }
 .position-history-summary::-webkit-details-marker { display: none; }
 .position-history-summary:hover { background: #fafbf9; }
 .position-history-asset { display: grid; min-width: 0; gap: 5px; }
@@ -322,11 +360,18 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 .position-history-metric > small { color: #929b94; font-size: 9px; font-weight: 800; letter-spacing: .5px; }
 .position-history-metric > b { color: #354139; font-size: 11px; }
 .position-return-metric > small:last-child { font-size: 10px; font-weight: 600; letter-spacing: 0; }
+.position-dividend-return { display: grid; gap: 4px; padding-top: 6px; border-top: 1px solid #eff1ee; }
+.position-dividend-return > small:first-child { color: #929b94; font-size: 8px; font-weight: 800; letter-spacing: .35px; line-height: 1.3; }
+.position-dividend-return > b { color: #354139; font-size: 11px; }
+.position-dividend-return > small:last-child { font-size: 10px; font-weight: 600; }
 .position-history-toggle { display: flex; align-items: center; gap: 7px; color: #6b8556; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.position-history-toggle-copy { display: grid; gap: 4px; }
+.position-history-toggle-copy > b { font-size: 10px; }
+.position-history-toggle-copy > small { color: #929b94; font-size: 9px; font-weight: 600; }
 .position-history-toggle .ui-icon { width: 14px; height: 14px; transition: transform .16s ease; }
 .position-history-card[open] .position-history-toggle .ui-icon { transform: rotate(180deg); }
 .position-purchases, .position-dividend-history { padding: 0 17px 12px; border-top: 1px solid #eff1ee; background: #fcfdfb; }
-.position-dividend-history table { min-width: 520px; }
+.position-dividend-history table { min-width: 700px; }
 .position-purchases-heading { display: flex; align-items: center; gap: 10px; padding: 12px 0 4px; color: #657069; font-size: 10px; }
 .position-purchases-heading > span { margin-left: auto; color: #929b94; }
 .position-purchases table { min-width: 1100px; }
@@ -413,6 +458,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .positions-count,
 :root.dark-theme .position-history-asset > small,
 :root.dark-theme .position-history-metric > small,
+:root.dark-theme .position-dividend-return > small:first-child,
 :root.dark-theme .position-purchases-heading > span,
 :root.dark-theme .position-purchases-empty,
 :root.dark-theme .portfolio-scope-badge > span,
@@ -421,6 +467,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .page-heading h1,
 :root.dark-theme .panel-heading h2,
 :root.dark-theme .position-history-metric > b,
+:root.dark-theme .position-dividend-return > b,
 :root.dark-theme .position-row,
 :root.dark-theme .position-table-head,
 :root.dark-theme .detail-total b,
@@ -454,6 +501,8 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .profile-theme-menu label { color: #dce5de; }
 :root.dark-theme .profile-theme-menu select { border-color: #39463d; background: #202a23; color: #dce5de; }
 :root.dark-theme .profile-theme-menu small { color: #a4b0a7; }
+:root.dark-theme .profile-password-button { border-color: #39463d; color: #c0d0b1; }
+:root.dark-theme .profile-password-button:hover { color: #d6e8c6; }
 :root.dark-theme .icon-button,
 :root.dark-theme .small-link,
 :root.dark-theme .theme-toggle,
@@ -478,6 +527,7 @@ button.dividend-calendar-day:hover { border-color: #d3dfc5; background: #fbfcf9;
 :root.dark-theme .position-dividend-history { background: #17201a; }
 :root.dark-theme .position-purchases,
 :root.dark-theme .position-dividend-history,
+:root.dark-theme .position-dividend-return,
 :root.dark-theme .position-history-card,
 :root.dark-theme .position-row,
 :root.dark-theme .position-table-head,

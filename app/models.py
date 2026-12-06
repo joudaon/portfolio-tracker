@@ -126,6 +126,11 @@ class ThemePreferenceInput(BaseModel):
     theme_preference: Literal["light", "dark", "system"]
 
 
+class PasswordChangeInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class PortfolioInput(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     strategy: str = Field(min_length=1, max_length=80)

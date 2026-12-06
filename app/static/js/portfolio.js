@@ -6,6 +6,7 @@ function renderWorkspace() {
     $("#dividend-filter-portfolio").value = "";
   }
   populatePortfolioFilters();
+  populateAnalysisTickers();
   renderOverview();
   renderTransactions();
   renderDividends();
@@ -294,7 +295,7 @@ function clearPortfolioScope() {
 }
 
 function updatePageContext() {
-  const titles = { overview: "Resumen", transactions: "Movimientos", dividends: "Dividendos", positions: "Posiciones" };
+  const titles = { overview: "Resumen", transactions: "Movimientos", dividends: "Dividendos", positions: "Posiciones", analysis: "Análisis" };
   $("#page-title").textContent = titles[currentPage];
   const portfolio = overviewData.portfolios.find((item) => item.id === selectedPortfolioId);
   $("#portfolio-scope-badge").classList.toggle("hidden", !portfolio);
@@ -337,7 +338,11 @@ function renderPositions(focusTicker = "") {
   });
   $("#positions-list").innerHTML = sortedPositions.map((position) => {
     const assetType = assetTypeNames[position.asset_type] || "Acción";
+    const positionTransactions = transactions.filter(
+      (item) => item.portfolio_id === portfolio.id && item.ticker === position.ticker
+    );
     const purchases = openPurchaseLots(portfolio.id, position.ticker);
+    const saleCount = positionTransactions.filter((item) => item.side === "SELL").length;
     const positionDividends = dividends
       .filter((item) => item.portfolio_id === portfolio.id && item.ticker === position.ticker)
       .sort((left, right) => right.paid_at.localeCompare(left.paid_at) || right.id - left.id);
@@ -348,6 +353,13 @@ function renderPositions(focusTicker = "") {
     const positionGainPercent = position.market_value == null
       ? null
       : position.change_percent;
+    const positionInvested = position.quantity * position.average_cost;
+    const totalReturnWithDividends = positionGain == null
+      ? null
+      : positionGain + dividendTotal;
+    const totalReturnWithDividendsPercent = totalReturnWithDividends == null || positionInvested <= 0
+      ? null
+      : totalReturnWithDividends / positionInvested * 100;
     const purchaseRows = purchases.map(({ transaction, openQuantity }) => {
       const currentValue = openQuantity > 0 && position.price != null
         ? openQuantity * position.price
@@ -379,7 +391,8 @@ function renderPositions(focusTicker = "") {
         <span class="position-history-metric"><small>PRECIO ACTUAL</small><b>${money(position.price)}</b></span>
         <span class="position-history-metric"><small>VALOR ACTUAL</small><b>${money(position.market_value)}</b></span>
         <span class="position-history-metric position-return-metric"><small>REVALORIZACIÓN</small><b class="${trendClass(positionGain)}">${signedMoney(positionGain)}</b><small class="${trendClass(positionGainPercent)}">${signedPercent(positionGainPercent)}</small></span>
-        <span class="position-history-toggle">${purchases.length} ${purchases.length === 1 ? "compra" : "compras"} ${uiIcon("chevron-down", 14)}</span>
+        <span class="position-history-metric position-dividend-metric"><small>DIVIDENDOS ACUMULADOS</small><b>${money(dividendTotal)}</b><span class="position-dividend-return"><small>REVALORIZACIÓN CON DIVIDENDOS</small><b class="${trendClass(totalReturnWithDividends)}">${signedMoney(totalReturnWithDividends)}</b><small class="${trendClass(totalReturnWithDividendsPercent)}">${signedPercent(totalReturnWithDividendsPercent)}</small></span></span>
+        <span class="position-history-toggle"><span class="position-history-toggle-copy"><b>${purchases.length} ${purchases.length === 1 ? "compra" : "compras"}</b><small>${positionDividends.length} ${positionDividends.length === 1 ? "dividendo" : "dividendos"} · ${saleCount} ${saleCount === 1 ? "venta" : "ventas"}</small></span>${uiIcon("chevron-down", 14)}</span>
       </summary>
       <div class="position-purchases">
         <div class="position-purchases-heading"><b>Compras registradas</b><span>${purchases.length}</span><button class="position-delete-link" type="button" data-delete-position="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Eliminar posición</button></div>
@@ -387,7 +400,7 @@ function renderPositions(focusTicker = "") {
       </div>
       <section class="position-dividend-history" aria-label="Dividendos recibidos de ${esc(position.ticker)}">
         <div class="position-purchases-heading"><b>Dividendos recibidos</b><span>${positionDividends.length} ${positionDividends.length === 1 ? "pago" : "pagos"} · ${money(dividendTotal)}</span></div>
-        ${positionDividends.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA DE COBRO</th><th>IMPORTE</th><th>NOTAS</th></tr></thead><tbody>${positionDividends.map((item) => `<tr><td>${formatDate(item.paid_at)}</td><td>${money(item.amount)}</td><td>${esc(item.notes || "—")}</td></tr>`).join("")}</tbody></table></div>` : `<div class="position-purchases-empty">No hay dividendos registrados para este activo.</div>`}
+        ${positionDividends.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA DE COBRO</th><th>IMPORTE</th><th>NOTAS</th><th>ACCIONES</th></tr></thead><tbody>${positionDividends.map((item) => `<tr><td>${formatDate(item.paid_at)}</td><td>${money(item.amount)}</td><td>${esc(item.notes || "—")}</td><td>${dividendActionsMarkup(item)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="position-purchases-empty">No hay dividendos registrados para este activo.</div>`}
       </section>
     </details>`;
   }).join("");

@@ -400,7 +400,7 @@ function renderPositions(focusTicker = "") {
       </div>
       <section class="position-dividend-history" aria-label="Dividendos recibidos de ${esc(position.ticker)}">
         <div class="position-purchases-heading"><b>Dividendos recibidos</b><span>${positionDividends.length} ${positionDividends.length === 1 ? "pago" : "pagos"} · ${money(dividendTotal)}</span></div>
-        ${positionDividends.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA DE COBRO</th><th>IMPORTE</th><th>NOTAS</th><th>ACCIONES</th></tr></thead><tbody>${positionDividends.map((item) => `<tr><td>${formatDate(item.paid_at)}</td><td>${money(item.amount)}</td><td>${esc(item.notes || "—")}</td><td>${dividendActionsMarkup(item)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="position-purchases-empty">No hay dividendos registrados para este activo.</div>`}
+        ${positionDividends.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA DE COBRO</th><th>BANCO</th><th>IMPORTE</th><th>NOTAS</th><th>ACCIONES</th></tr></thead><tbody>${positionDividends.map((item) => `<tr><td>${formatDate(item.paid_at)}</td><td>${esc(item.bank || "—")}</td><td>${money(item.amount)}</td><td>${esc(item.notes || "—")}</td><td>${dividendActionsMarkup(item)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="position-purchases-empty">No hay dividendos registrados para este activo.</div>`}
       </section>
     </details>`;
   }).join("");
@@ -442,7 +442,7 @@ function renderHistorySeriesLegend(container, chart) {
       ${chart.data.datasets.map((dataset, index) => `
         <label class="history-series-option">
           <input type="checkbox" data-history-series-index="${index}" checked aria-label="Mostrar ${esc(dataset.label)}">
-          <span class="history-series-swatch" style="--series-color:${dataset.borderColor}"></span>
+          <span class="history-series-swatch" data-invested="${dataset.borderDash?.length ? "true" : "false"}" style="--series-color:${dataset.borderColor}"></span>
           <span>${esc(dataset.label)}</span>
         </label>
       `).join("")}
@@ -487,9 +487,10 @@ function drawHistoryChart(canvas, series, grouped = false, seriesLegend = null) 
       datasets: series.map((item, index) => ({
         label: item.name,
         data: item.points.map((point) => point.value),
-        borderColor: colors[index % colors.length],
-        backgroundColor: `${colors[index % colors.length]}24`,
-        fill: true,
+        borderColor: item.color || colors[index % colors.length],
+        backgroundColor: `${item.color || colors[index % colors.length]}24`,
+        borderDash: item.isInvested ? [6, 4] : [],
+        fill: !item.isInvested,
         tension: .25,
         pointRadius: 0,
         pointHoverRadius: 5,
@@ -557,8 +558,32 @@ function drawHistoryChart(canvas, series, grouped = false, seriesLegend = null) 
       },
     },
   });
-  if (grouped && seriesLegend) renderHistorySeriesLegend(seriesLegend, chart);
+  if (seriesLegend) renderHistorySeriesLegend(seriesLegend, chart);
   return chart;
+}
+
+function historyChartSeries(history, groupBy, totalSeriesName) {
+  const sourceSeries = history.series?.length
+    ? history.series
+    : [{ name: totalSeriesName, points: history.points || [] }];
+  return sourceSeries.flatMap((item, index) => {
+    const color = palette[index % palette.length];
+    return [
+      {
+        name: groupBy === "total" ? totalSeriesName : item.name,
+        points: item.points,
+        color,
+      },
+      ...(item.invested_points?.length
+        ? [{
+          name: groupBy === "total" ? "Dinero invertido" : `Dinero invertido · ${item.name}`,
+          points: item.invested_points,
+          color: groupBy === "total" ? "#e7ae6a" : color,
+          isInvested: true,
+        }]
+        : []),
+    ];
+  });
 }
 
 async function loadHistory() {
@@ -571,7 +596,7 @@ async function loadHistory() {
   const range = $("#portfolio-history-range").value;
   const groupBy = $("#portfolio-history-group").value;
   const groupLabels = {
-    total: "Valor estimado de esta cartera a lo largo del tiempo",
+    total: "Valor estimado y dinero invertido de esta cartera a lo largo del tiempo",
     asset_type: "Evolución separada por tipo de activo",
     ticker: "Evolución separada por ticker",
   };
@@ -625,14 +650,12 @@ async function loadHistory() {
       return;
     }
     if (typeof Chart === "undefined") return;
-    const series = history.series?.length
-      ? history.series
-      : [{ name: "Valor de cartera", points }];
+    const series = historyChartSeries(history, groupBy, "Valor de cartera");
     historyChart = drawHistoryChart(
       $("#portfolio-history-chart"),
       series,
       groupBy !== "total",
-      groupBy !== "total" ? seriesLegend : null
+      seriesLegend
     );
   } catch (error) {
     if (requestId !== portfolioHistoryRequestId || portfolioId !== selectedPortfolioId) return;
@@ -657,10 +680,10 @@ async function loadGlobalHistory() {
   const range = $("#global-history-range").value;
   const groupBy = $("#global-history-group").value;
   const groupLabels = {
-    total: "Valor estimado de todas tus carteras a lo largo del tiempo",
-    asset_type: "Evolución separada por tipo de activo",
-    ticker: "Evolución separada por ticker",
-    portfolio: "Evolución separada por cartera",
+    total: "Valor y dinero invertido en todas tus carteras a lo largo del tiempo",
+    asset_type: "Valor y dinero invertido por tipo de activo",
+    ticker: "Valor y dinero invertido por ticker",
+    portfolio: "Valor y dinero invertido por cartera",
   };
   $("#global-history-description").textContent = groupLabels[groupBy];
   const query = new URLSearchParams({ range, group_by: groupBy });
@@ -709,14 +732,12 @@ async function loadGlobalHistory() {
       return;
     }
     if (typeof Chart !== "undefined") {
-      const series = history.series?.length
-        ? history.series
-        : [{ name: "Patrimonio total", points }];
+      const series = historyChartSeries(history, groupBy, "Patrimonio total");
       globalHistoryChart = drawHistoryChart(
         $("#global-history-chart"),
         series,
         groupBy !== "total",
-        groupBy !== "total" ? seriesLegend : null
+        seriesLegend
       );
     }
   } catch (error) {

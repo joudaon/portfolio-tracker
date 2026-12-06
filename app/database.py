@@ -31,6 +31,16 @@ def ensure_transaction_bank_column(connection: Connection) -> None:
         )
 
 
+def ensure_dividend_bank_column(connection: Connection) -> None:
+    dividend_columns = {
+        column["name"] for column in inspect(connection).get_columns("dividends")
+    }
+    if "bank" not in dividend_columns:
+        connection.execute(
+            text("ALTER TABLE dividends ADD COLUMN bank VARCHAR(50) NOT NULL DEFAULT ''")
+        )
+
+
 def ensure_user_theme_column(connection: Connection) -> None:
     user_columns = {
         column["name"] for column in inspect(connection).get_columns("users")
@@ -48,6 +58,7 @@ def create_tables() -> None:
     Base.metadata.create_all(bind=engine)
     with engine.begin() as connection:
         ensure_transaction_bank_column(connection)
+        ensure_dividend_bank_column(connection)
         ensure_user_theme_column(connection)
     with SessionLocal() as db:
         known_assets = set(db.execute(select(Asset.user_id, Asset.ticker)).all())

@@ -147,11 +147,14 @@ def history_series_data(
             transactions_by_ticker[transaction.ticker].append(transaction)
 
         quantity_by_ticker = {ticker: Decimal(0) for ticker in transactions_by_ticker}
+        average_cost_by_ticker = {ticker: Decimal(0) for ticker in transactions_by_ticker}
         trade_indexes = {ticker: 0 for ticker in transactions_by_ticker}
         price_dates = {ticker: sorted(histories[ticker]) for ticker in transactions_by_ticker}
         points = []
+        invested_points = []
         for day in dates:
             value = 0.0
+            invested_value = 0.0
             for ticker, ticker_transactions in transactions_by_ticker.items():
                 index = trade_indexes[ticker]
                 while (
@@ -159,19 +162,36 @@ def history_series_data(
                     and ticker_transactions[index].traded_at <= day
                 ):
                     transaction = ticker_transactions[index]
-                    quantity_by_ticker[ticker] += transaction.quantity * (
-                        1 if transaction.side == "BUY" else -1
-                    )
+                    quantity = quantity_by_ticker[ticker]
+                    if transaction.side == "BUY":
+                        new_quantity = quantity + transaction.quantity
+                        average_cost_by_ticker[ticker] = (
+                            quantity * average_cost_by_ticker[ticker]
+                            + transaction.quantity * transaction.price
+                        ) / new_quantity
+                        quantity_by_ticker[ticker] = new_quantity
+                    else:
+                        quantity -= transaction.quantity
+                        quantity_by_ticker[ticker] = quantity
+                        if quantity == 0:
+                            average_cost_by_ticker[ticker] = Decimal(0)
                     index += 1
                 trade_indexes[ticker] = index
 
                 available_price_dates = price_dates[ticker]
                 price_index = bisect_right(available_price_dates, day) - 1
                 quantity = quantity_by_ticker[ticker]
+                if quantity > 0:
+                    invested_value += float(quantity * average_cost_by_ticker[ticker])
                 if quantity > 0 and price_index >= 0:
                     value += float(quantity) * histories[ticker][available_price_dates[price_index]]
             points.append({"date": day.isoformat(), "value": value})
-        series.append({"name": group_name, "points": points})
+            invested_points.append({"date": day.isoformat(), "value": invested_value})
+        series.append({
+            "name": group_name,
+            "points": points,
+            "invested_points": invested_points,
+        })
 
     total_by_date: dict[str, float] = defaultdict(float)
     for item in series:

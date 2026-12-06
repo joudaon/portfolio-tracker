@@ -73,6 +73,7 @@ function openDataForm(kind, transaction = null, dividend = null) {
     form.innerHTML = `
       <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
       <label>Ticker<select name="ticker" required>${dividendTickerOptions(selectedDividendPortfolio.id, dividend?.ticker || "")}</select></label>
+      <label>Banco<select name="bank" required><option value="" ${dividend?.bank ? "" : "selected"} disabled>Selecciona un banco</option>${banks.map((bank) => `<option value="${esc(bank)}" ${dividend?.bank === bank ? "selected" : ""}>${esc(bank)}</option>`).join("")}</select></label>
       <label>Importe recibido (€)<input name="amount" required type="number" min="0.00000001" step="any" placeholder="24,50" value="${dividend ? esc(dividend.amount) : ""}"></label>
       <label>Fecha de cobro<input name="paid_at" required type="date" value="${esc(dividend?.paid_at || today)}"></label>
       <label class="full-width">Notas (opcional)<input name="notes" maxlength="250" placeholder="Ej. Dividendo trimestral" value="${esc(dividend?.notes || "")}"></label>

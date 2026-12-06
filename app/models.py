@@ -12,6 +12,20 @@ class Base(DeclarativeBase):
     pass
 
 
+BankName = Literal[
+    "ING",
+    "MyInvestor",
+    "DEGIRO",
+    "Interactive Brokers",
+    "BBVA",
+    "Kutxabank",
+    "Trade Republic",
+    "Cobas",
+    "Revolut",
+    "Indexa Capital",
+]
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -98,6 +112,7 @@ class Dividend(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     portfolio_id: Mapped[int] = mapped_column(ForeignKey("portfolios.id", ondelete="CASCADE"), index=True)
     ticker: Mapped[str] = mapped_column(String(20), index=True)
+    bank: Mapped[str] = mapped_column(String(50), default="", server_default=text("''"))
     amount: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     paid_at: Mapped[date] = mapped_column(Date)
     notes: Mapped[str] = mapped_column(String(250), default="")
@@ -149,18 +164,7 @@ class TransactionInput(BaseModel):
     ticker: str = Field(min_length=1, max_length=20)
     side: Literal["BUY", "SELL"]
     asset_type: Literal["accion", "etf", "fondo", "alternativo"]
-    bank: Literal[
-        "ING",
-        "MyInvestor",
-        "DEGIRO",
-        "Interactive Brokers",
-        "BBVA",
-        "Kutxabank",
-        "Trade Republic",
-        "Cobas",
-        "Revolut",
-        "Indexa Capital",
-    ]
+    bank: BankName
     quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     price: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     traded_at: date
@@ -177,6 +181,7 @@ class TransactionInput(BaseModel):
 class DividendInput(BaseModel):
     portfolio_id: int
     ticker: str = Field(min_length=1, max_length=20)
+    bank: BankName | Literal[""] = ""
     amount: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     paid_at: date
     notes: str = Field(default="", max_length=250)

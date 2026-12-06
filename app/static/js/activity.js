@@ -46,7 +46,7 @@ function renderTransactions() {
     ? "No hay movimientos que coincidan con los filtros seleccionados."
     : "Aún no tienes movimientos ni dividendos registrados.";
   $("#transactions-body").innerHTML = rows.map((item) => `
-    <tr><td>${assetLabelMarkup(item.ticker)}${item.isDividend && item.notes ? `<small class="movement-note">${esc(item.notes)}</small>` : ""}</td><td>${esc(item.portfolio)}</td><td>${item.isDividend ? "—" : esc(item.bank || "—")}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${item.isDividend ? "—" : number(item.quantity)}</td><td>${item.isDividend ? "—" : money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td><td>${item.isDividend ? dividendActionsMarkup(item) : "—"}</td></tr>
+    <tr><td>${assetLabelMarkup(item.ticker)}${item.isDividend && item.notes ? `<small class="movement-note">${esc(item.notes)}</small>` : ""}</td><td>${esc(item.portfolio)}</td><td>${esc(item.bank || "—")}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${item.isDividend ? "—" : number(item.quantity)}</td><td>${item.isDividend ? "—" : money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td><td>${item.isDividend ? dividendActionsMarkup(item) : "—"}</td></tr>
   `).join("");
   renderTransactionTimeline(filterTimelineRange(rows), rows.length > 0);
   renderTransactionCalendar(rows);
@@ -344,7 +344,7 @@ function renderDividends() {
     ? "No hay dividendos que coincidan con los filtros seleccionados."
     : "Todavía no has añadido dividendos.";
   $("#dividends-body").innerHTML = rows.map((item) => `
-    <tr><td>${assetLabelMarkup(item.ticker)}</td><td>${esc(item.portfolio)}</td><td>${money(item.amount)}</td><td>${formatDate(item.paid_at)}</td><td>${esc(item.notes || "—")}</td><td>${dividendActionsMarkup(item)}</td></tr>
+    <tr><td>${assetLabelMarkup(item.ticker)}</td><td>${esc(item.portfolio)}</td><td>${esc(item.bank || "—")}</td><td>${money(item.amount)}</td><td>${formatDate(item.paid_at)}</td><td>${esc(item.notes || "—")}</td><td>${dividendActionsMarkup(item)}</td></tr>
   `).join("");
   dividendEventsByDate = new Map();
   rows.forEach((item) => {

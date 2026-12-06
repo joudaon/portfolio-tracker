@@ -27,13 +27,16 @@ from app.main import (
     calculate_positions,
     change_password,
     current_asset_name,
+    create_dividend,
     create_transaction,
     delete_portfolio,
     delete_position,
+    ensure_dividend_bank_column,
     ensure_transaction_bank_column,
     ensure_user_theme_column,
     fundamental_analysis,
     history_period_for_span,
+    list_dividends,
     market_asset_names,
     me,
     list_transactions,
@@ -417,6 +420,7 @@ class DividendManagementTests(unittest.TestCase):
             DividendInput(
                 portfolio_id=self.portfolio.id,
                 ticker="acme",
+                bank="MyInvestor",
                 amount=Decimal("7.5"),
                 paid_at=date(2026, 3, 1),
                 notes="  Corregido  ",
@@ -428,9 +432,40 @@ class DividendManagementTests(unittest.TestCase):
         updated = self.db.get(Dividend, self.dividend.id)
         self.assertEqual(result, {"id": self.dividend.id})
         self.assertEqual(updated.ticker, "ACME")
+        self.assertEqual(updated.bank, "MyInvestor")
         self.assertEqual(updated.amount, Decimal("7.5"))
         self.assertEqual(updated.paid_at, date(2026, 3, 1))
         self.assertEqual(updated.notes, "Corregido")
+
+    def test_new_dividend_persists_its_bank(self):
+        self.db.add(Transaction(
+            user_id=self.owner.id,
+            portfolio_id=self.empty_portfolio.id,
+            ticker="BETA",
+            side="BUY",
+            quantity=Decimal("1"),
+            price=Decimal("50"),
+            traded_at=date(2026, 1, 1),
+        ))
+        self.db.commit()
+
+        result = create_dividend(
+            DividendInput(
+                portfolio_id=self.empty_portfolio.id,
+                ticker="BETA",
+                bank="MyInvestor",
+                amount=Decimal("4"),
+                paid_at=date(2026, 2, 1),
+            ),
+            self.owner,
+            self.db,
+        )
+
+        self.assertEqual(self.db.get(Dividend, result["id"]).bank, "MyInvestor")
+        self.assertEqual(
+            next(item for item in list_dividends(self.owner, self.db) if item["id"] == result["id"])["bank"],
+            "MyInvestor",
+        )
 
     def test_editing_dividend_cannot_move_it_to_a_portfolio_without_an_open_position(self):
         with self.assertRaises(HTTPException) as error:
@@ -705,6 +740,83 @@ class PositionAccountingTests(unittest.TestCase):
         self.assertEqual(by_portfolio["points"][-1]["value"], 66.0)
         engine.dispose()
 
+    def test_portfolio_history_returns_historical_invested_cost_after_buy_and_sale(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        first_day = date.today() - timedelta(days=3)
+        second_day = first_day + timedelta(days=1)
+        third_day = second_day + timedelta(days=1)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            portfolio = Portfolio(user_id=owner.id, name="Largo plazo", strategy="Largo plazo")
+            db.add(portfolio)
+            db.commit()
+            db.add_all([
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=portfolio.id,
+                    ticker="ACME",
+                    side="BUY",
+                    quantity=Decimal("10"),
+                    price=Decimal("10"),
+                    traded_at=first_day,
+                ),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=portfolio.id,
+                    ticker="ACME",
+                    side="BUY",
+                    quantity=Decimal("10"),
+                    price=Decimal("20"),
+                    traded_at=second_day,
+                ),
+                Transaction(
+                    user_id=owner.id,
+                    portfolio_id=portfolio.id,
+                    ticker="ACME",
+                    side="SELL",
+                    quantity=Decimal("5"),
+                    price=Decimal("20"),
+                    traded_at=third_day,
+                ),
+            ])
+            db.commit()
+            prices = {
+                first_day: 10.0,
+                second_day: 15.0,
+                third_day: 20.0,
+            }
+            with patch(
+                "app.services.history.resolve_market_history",
+                return_value=(prices, False),
+            ):
+                history = portfolio_history(
+                    portfolio.id,
+                    "custom",
+                    "total",
+                    first_day,
+                    third_day,
+                    None,
+                    owner,
+                    db,
+                )
+
+        self.assertEqual(
+            [point["value"] for point in history["series"][0]["invested_points"]],
+            [100.0, 300.0, 225.0],
+        )
+        self.assertEqual(
+            [point["value"] for point in history["series"][0]["points"]],
+            [100.0, 300.0, 300.0],
+        )
+        engine.dispose()
+
     def test_portfolio_history_supports_custom_ranges_and_ticker_series(self):
         engine = create_engine(
             "sqlite://",
@@ -897,6 +1009,26 @@ class PositionAccountingTests(unittest.TestCase):
             self.assertEqual(
                 connection.execute(text("SELECT ticker FROM transactions WHERE id = 1")).scalar_one(),
                 "ACME",
+            )
+        engine.dispose()
+
+    def test_existing_dividends_get_an_idempotent_bank_column_migration(self):
+        engine = create_engine("sqlite://")
+        with engine.begin() as connection:
+            connection.execute(text(
+                "CREATE TABLE dividends (id INTEGER PRIMARY KEY, notes TEXT NOT NULL)"
+            ))
+            connection.execute(text(
+                "INSERT INTO dividends (id, notes) VALUES (1, 'Existing payment')"
+            ))
+            ensure_dividend_bank_column(connection)
+            ensure_dividend_bank_column(connection)
+
+            self.assertEqual(
+                connection.execute(
+                    text("SELECT bank FROM dividends WHERE id = 1")
+                ).scalar_one(),
+                "",
             )
         engine.dispose()
 

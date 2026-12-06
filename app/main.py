@@ -23,6 +23,7 @@ from app.database import (
     SessionLocal,
     create_tables,
     engine,
+    ensure_dividend_bank_column,
     ensure_transaction_bank_column,
     ensure_user_theme_column,
     get_db,
@@ -536,6 +537,7 @@ def list_dividends(user: User = Depends(require_user), db: Session = Depends(get
             "portfolio_id": item.portfolio_id,
             "portfolio": portfolios[item.portfolio_id],
             "ticker": item.ticker,
+            "bank": item.bank,
             "amount": float(item.amount),
             "paid_at": item.paid_at.isoformat(),
             "notes": item.notes,
@@ -558,6 +560,7 @@ def create_dividend(
         user_id=user.id,
         portfolio_id=data.portfolio_id,
         ticker=data.ticker,
+        bank=data.bank,
         amount=data.amount,
         paid_at=data.paid_at,
         notes=data.notes.strip(),
@@ -588,6 +591,7 @@ def update_dividend(
         validate_dividend_position(db, user.id, data.portfolio_id, data.ticker)
     dividend.portfolio_id = data.portfolio_id
     dividend.ticker = data.ticker
+    dividend.bank = data.bank
     dividend.amount = data.amount
     dividend.paid_at = data.paid_at
     dividend.notes = data.notes.strip()

@@ -10,6 +10,41 @@ function showPage(name) {
   updatePageContext();
 }
 
+const customBankValue = "__other_bank__";
+const customStrategyValue = "__other_strategy__";
+
+function configureCustomInput(selectName, fieldSelector, inputName, customValue) {
+  const form = $("#data-form");
+  const select = form.querySelector(`[name="${selectName}"]`);
+  const field = form.querySelector(fieldSelector);
+  const input = field.querySelector(`[name="${inputName}"]`);
+  const updateVisibility = () => {
+    const isCustom = select.value === customValue;
+    field.classList.toggle("hidden", !isCustom);
+    input.disabled = !isCustom;
+    input.required = isCustom;
+  };
+  select.addEventListener("change", updateVisibility);
+  updateVisibility();
+}
+
+function bankFieldMarkup(selectedBank = "") {
+  const isCustom = selectedBank && !banks.includes(selectedBank);
+  const selectedValue = isCustom ? customBankValue : selectedBank;
+  const bankOptions = banks.map((bank) =>
+    `<option value="${esc(bank)}" ${selectedValue === bank ? "selected" : ""}>${esc(bank)}</option>`
+  ).join("");
+  return `
+    <label>Banco<select name="bank" required>
+      <option value="" ${selectedValue ? "" : "selected"} disabled>Selecciona un banco</option>
+      ${bankOptions}
+      <option value="${customBankValue}" ${isCustom ? "selected" : ""}>Otros</option>
+    </select></label>
+    <label class="full-width${isCustom ? "" : " hidden"}" data-custom-bank-field>Nombre del banco
+      <input name="custom_bank" maxlength="50" placeholder="Escribe el nombre del banco" value="${isCustom ? esc(selectedBank) : ""}" ${isCustom ? "required" : "disabled"}>
+    </label>`;
+}
+
 function openDataForm(kind, transaction = null, dividend = null) {
   if (kind !== "portfolio" && overviewData.portfolios.length === 0) {
     showToast("Crea primero una cartera para registrar tus datos.", true);
@@ -46,22 +81,20 @@ function openDataForm(kind, transaction = null, dividend = null) {
     $("#form-description").textContent = "Organiza tus inversiones según tus objetivos.";
     form.innerHTML = `
       <label class="full-width">Nombre de la cartera<input name="name" required maxlength="80" placeholder="Ej. Mi cartera a largo plazo"></label>
-      <label class="full-width">Estrategia<select name="strategy" required><option>Largo plazo</option><option>Dividendos</option><option>Fondos de acumulación</option><option>Indexada</option><option>Trading</option><option>Otra</option></select></label>
+      <label class="full-width">Estrategia<select name="strategy" required><option value="Largo plazo">Largo plazo</option><option value="Dividendos">Dividendos</option><option value="Fondos de acumulación">Fondos de acumulación</option><option value="Indexada">Indexada</option><option value="Trading">Trading</option><option value="${customStrategyValue}">Otra (especificar)</option></select></label>
+      <label class="full-width hidden" data-custom-strategy-field>Nombre de la estrategia<input name="custom_strategy" maxlength="80" placeholder="Escribe tu estrategia" disabled></label>
       <button class="button button-accent button-full" type="submit">Crear cartera ${uiIcon("arrow-up-right", 16)}</button>`;
   } else if (kind === "transaction") {
     $("#form-title").textContent = transaction ? "Editar movimiento" : "Añadir movimiento";
     $("#form-description").textContent = transaction
       ? "Actualiza los datos de esta operación."
       : "Registra una compra o venta para actualizar tus posiciones.";
-    const bankOptions = banks.map((bank) =>
-      `<option value="${esc(bank)}" ${transaction?.bank === bank ? "selected" : ""}>${esc(bank)}</option>`
-    ).join("");
     form.innerHTML = `
       <label>Tipo de operación<select name="side"><option value="BUY" ${transaction?.side === "BUY" ? "selected" : ""}>Compra</option><option value="SELL" ${transaction?.side === "SELL" ? "selected" : ""}>Venta</option></select></label>
       <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
       <label>Ticker<input name="ticker" required maxlength="20" placeholder="Ej. AAPL" value="${esc(transaction?.ticker || "")}"></label>
       <label>Tipo de activo<select name="asset_type" required>${Object.entries(assetTypeNames).map(([value, name]) => `<option value="${value}" ${(assetCategories[transaction?.ticker] || "accion") === value ? "selected" : ""}>${name}</option>`).join("")}</select></label>
-      <label>Banco<select name="bank" required><option value="" ${transaction?.bank ? "" : "selected"} disabled>Selecciona un banco</option>${bankOptions}</select></label>
+      ${bankFieldMarkup(transaction?.bank)}
       <label>Unidades<input name="quantity" required type="number" min="0.00000001" step="any" placeholder="10" value="${transaction ? esc(transaction.quantity) : ""}"></label>
       <label>Precio por unidad (€)<input name="price" required type="number" min="0.00000001" step="any" placeholder="185,50" value="${transaction ? esc(transaction.price) : ""}"></label>
       <label>Fecha<input name="traded_at" required type="date" value="${esc(transaction?.traded_at || today)}"></label>
@@ -74,7 +107,7 @@ function openDataForm(kind, transaction = null, dividend = null) {
     form.innerHTML = `
       <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
       <label>Ticker<select name="ticker" required>${dividendTickerOptions(selectedDividendPortfolio.id, dividend?.ticker || "")}</select></label>
-      <label>Banco<select name="bank" required><option value="" ${dividend?.bank ? "" : "selected"} disabled>Selecciona un banco</option>${banks.map((bank) => `<option value="${esc(bank)}" ${dividend?.bank === bank ? "selected" : ""}>${esc(bank)}</option>`).join("")}</select></label>
+      ${bankFieldMarkup(dividend?.bank || "")}
       <label>Importe recibido (€)<input name="amount" required type="number" min="0.00000001" step="any" placeholder="24,50" value="${dividend ? esc(dividend.amount) : ""}"></label>
       <label>Fecha de cobro<input name="paid_at" required type="date" value="${esc(dividend?.paid_at || today)}"></label>
       <label class="full-width">Notas (opcional)<input name="notes" maxlength="250" placeholder="Ej. Dividendo trimestral" value="${esc(dividend?.notes || "")}"></label>
@@ -85,6 +118,11 @@ function openDataForm(kind, transaction = null, dividend = null) {
   else delete form.dataset.transactionId;
   if (editingDividend) form.dataset.dividendId = String(dividend.id);
   else delete form.dataset.dividendId;
+  if (kind === "portfolio") {
+    configureCustomInput("strategy", "[data-custom-strategy-field]", "custom_strategy", customStrategyValue);
+  } else {
+    configureCustomInput("bank", "[data-custom-bank-field]", "custom_bank", customBankValue);
+  }
   if (kind === "transaction") {
     const tickerInput = form.querySelector('[name="ticker"]');
     const assetTypeSelect = form.querySelector('[name="asset_type"]');
@@ -125,6 +163,14 @@ $("#data-form").addEventListener("submit", async (event) => {
   const kind = form.dataset.kind;
   const transactionId = form.dataset.transactionId;
   const dividendId = form.dataset.dividendId;
+  if (kind === "portfolio" && values.strategy === customStrategyValue) {
+    values.strategy = String(values.custom_strategy || "").trim();
+  }
+  if ((kind === "transaction" || kind === "dividend") && values.bank === customBankValue) {
+    values.bank = String(values.custom_bank || "").trim();
+  }
+  delete values.custom_strategy;
+  delete values.custom_bank;
   const editingTransaction = kind === "transaction" && Boolean(transactionId);
   const editingDividend = kind === "dividend" && Boolean(dividendId);
   const endpoint = kind === "portfolio"

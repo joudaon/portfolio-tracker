@@ -12,20 +12,6 @@ class Base(DeclarativeBase):
     pass
 
 
-BankName = Literal[
-    "ING",
-    "MyInvestor",
-    "DEGIRO",
-    "Interactive Brokers",
-    "BBVA",
-    "Kutxabank",
-    "Trade Republic",
-    "Cobas",
-    "Revolut",
-    "Indexa Capital",
-]
-
-
 class User(Base):
     __tablename__ = "users"
 
@@ -164,7 +150,7 @@ class TransactionInput(BaseModel):
     ticker: str = Field(min_length=1, max_length=20)
     side: Literal["BUY", "SELL"]
     asset_type: Literal["accion", "etf", "fondo", "alternativo"]
-    bank: BankName
+    bank: str = Field(min_length=1, max_length=50)
     quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     price: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     traded_at: date
@@ -177,11 +163,19 @@ class TransactionInput(BaseModel):
             raise ValueError("El ticker no puede estar vacío")
         return value
 
+    @field_validator("bank")
+    @classmethod
+    def normalize_bank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Introduce el nombre del banco")
+        return value
+
 
 class DividendInput(BaseModel):
     portfolio_id: int
     ticker: str = Field(min_length=1, max_length=20)
-    bank: BankName | Literal[""] = ""
+    bank: str = Field(default="", max_length=50)
     amount: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
     paid_at: date
     notes: str = Field(default="", max_length=250)
@@ -193,3 +187,8 @@ class DividendInput(BaseModel):
         if not value:
             raise ValueError("El ticker no puede estar vacío")
         return value
+
+    @field_validator("bank")
+    @classmethod
+    def normalize_bank(cls, value: str) -> str:
+        return value.strip()

@@ -4,7 +4,7 @@ const uiIcon = (name, size = 18, className = "") =>
   `<svg class="ui-icon${className ? ` ${className}` : ""}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-${name}"></use></svg>`;
 const palette = ["#9dc966", "#8075bf", "#e7ae6a", "#69a9a0", "#d27d6b", "#86a5d6", "#b4a1bf", "#d3ca70"];
 const assetTypeNames = { accion: "Acción", etf: "ETF", fondo: "Fondo", alternativo: "Alternativo" };
-const banks = ["ING", "MyInvestor", "DEGIRO", "Interactive Brokers", "BBVA", "Kutxabank", "Trade Republic", "Cobas", "Revolut", "Indexa Capital"];
+const banks = ["BBVA", "Cobas", "DEGIRO", "Indexa Capital", "ING", "Interactive Brokers", "Kutxabank", "MyInvestor", "Revolut", "Trade Republic"];
 const themeStorageKey = "nummus-theme";
 let authMode = "signup";
 let currentUser = "";

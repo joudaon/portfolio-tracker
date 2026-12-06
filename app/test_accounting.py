@@ -18,6 +18,7 @@ from app.main import (
     MarketAssetName,
     MarketPriceHistory,
     MarketQuote,
+    PortfolioInput,
     PasswordChangeInput,
     Portfolio,
     Transaction,
@@ -374,6 +375,47 @@ class MarketQuoteTests(unittest.TestCase):
         )
 
 
+class CustomFieldInputTests(unittest.TestCase):
+    def test_custom_bank_names_are_trimmed_for_transactions_and_dividends(self):
+        transaction = TransactionInput(
+            portfolio_id=1,
+            ticker="ACME",
+            side="BUY",
+            asset_type="accion",
+            bank=" Banco local ",
+            quantity=Decimal("1"),
+            price=Decimal("10"),
+            traded_at=date(2026, 12, 1),
+        )
+        dividend = DividendInput(
+            portfolio_id=1,
+            ticker="ACME",
+            bank=" Banco local ",
+            amount=Decimal("1"),
+            paid_at=date(2026, 12, 1),
+        )
+
+        self.assertEqual(transaction.bank, "Banco local")
+        self.assertEqual(dividend.bank, "Banco local")
+
+    def test_custom_strategy_is_accepted_and_trimmed(self):
+        portfolio = PortfolioInput(name="Mi cartera", strategy="  Mi estrategia  ")
+        self.assertEqual(portfolio.strategy, "Mi estrategia")
+
+    def test_transaction_bank_cannot_be_blank(self):
+        with self.assertRaises(ValidationError):
+            TransactionInput(
+                portfolio_id=1,
+                ticker="ACME",
+                side="BUY",
+                asset_type="accion",
+                bank="   ",
+                quantity=Decimal("1"),
+                price=Decimal("10"),
+                traded_at=date(2026, 12, 1),
+            )
+
+
 class DividendManagementTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine(
@@ -469,7 +511,7 @@ class DividendManagementTests(unittest.TestCase):
         self.assertEqual(updated.paid_at, date(2026, 3, 1))
         self.assertEqual(updated.notes, "Corregido")
 
-    def test_new_dividend_persists_its_bank(self):
+    def test_new_dividend_persists_a_custom_bank(self):
         self.db.add(Transaction(
             user_id=self.owner.id,
             portfolio_id=self.empty_portfolio.id,
@@ -485,7 +527,7 @@ class DividendManagementTests(unittest.TestCase):
             DividendInput(
                 portfolio_id=self.empty_portfolio.id,
                 ticker="BETA",
-                bank="MyInvestor",
+                bank="Banco personalizado",
                 amount=Decimal("4"),
                 paid_at=date(2026, 2, 1),
             ),
@@ -493,10 +535,10 @@ class DividendManagementTests(unittest.TestCase):
             self.db,
         )
 
-        self.assertEqual(self.db.get(Dividend, result["id"]).bank, "MyInvestor")
+        self.assertEqual(self.db.get(Dividend, result["id"]).bank, "Banco personalizado")
         self.assertEqual(
             next(item for item in list_dividends(self.owner, self.db) if item["id"] == result["id"])["bank"],
-            "MyInvestor",
+            "Banco personalizado",
         )
 
     def test_editing_dividend_cannot_move_it_to_a_portfolio_without_an_open_position(self):
@@ -555,17 +597,19 @@ class PositionAccountingTests(unittest.TestCase):
             create_transaction(movement, owner, db)
 
             self.assertEqual(list_transactions(owner, db)[0]["bank"], "ING")
-            with self.assertRaises(ValidationError):
-                TransactionInput(
-                    portfolio_id=portfolio.id,
-                    ticker="BETA",
-                    side="BUY",
-                    asset_type="accion",
-                    bank="Unknown",
-                    quantity=Decimal("1"),
-                    price=Decimal("10"),
-                    traded_at=date.today(),
-                )
+            custom_movement = TransactionInput(
+                portfolio_id=portfolio.id,
+                ticker="BETA",
+                side="BUY",
+                asset_type="accion",
+                bank="Broker local",
+                quantity=Decimal("1"),
+                price=Decimal("10"),
+                traded_at=date.today(),
+            )
+            create_transaction(custom_movement, owner, db)
+            transactions = {item["ticker"]: item["bank"] for item in list_transactions(owner, db)}
+            self.assertEqual(transactions["BETA"], "Broker local")
         engine.dispose()
 
     def test_transaction_edits_and_deletes_preserve_valid_lot_sequences_and_user_scope(self):

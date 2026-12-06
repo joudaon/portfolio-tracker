@@ -3,7 +3,7 @@ function getFilteredMovementRows() {
   const portfolio = selectedPortfolioId ? String(selectedPortfolioId) : $("#filter-portfolio").value;
   const side = $("#filter-side").value;
   const matchesFilters = (item) =>
-    item.ticker.includes(ticker)
+    (item.ticker.includes(ticker) || item.target_ticker?.includes(ticker))
     && (!portfolio || String(item.portfolio_id) === portfolio);
 
   return [
@@ -29,24 +29,28 @@ function getFilteredMovementRows() {
 function movementExportValues(item) {
   return [
     item.traded_at,
-    item.ticker,
+    item.side === "MOVE" ? `${item.ticker} → ${item.target_ticker}` : item.ticker,
     item.portfolio,
     item.bank || "",
-    item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta",
-    item.isDividend ? "" : item.quantity,
-    item.isDividend ? "" : item.price,
+    item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : item.side === "SELL" ? "Venta" : "Traspaso",
+    item.isDividend ? "" : item.side === "MOVE" ? `${item.quantity} → ${item.target_quantity}` : item.quantity,
+    item.isDividend ? "" : item.side === "MOVE" ? item.transfer_value : item.price,
     item.total,
     item.isDividend ? item.notes || "" : "",
   ];
 }
 
 function movementExportHtml(rows) {
-  const headers = ["Fecha", "Ticker", "Cartera", "Banco", "Tipo", "Unidades", "Precio unitario", "Importe total", "Notas"];
+  const headers = ["Fecha", "Activo", "Cartera", "Banco", "Tipo", "Unidades (origen → destino)", "Precio unitario / importe traspaso", "Importe total", "Notas"];
   const tableRows = rows.map((item) => {
     const values = movementExportValues(item);
     values[0] = formatDate(item.traded_at);
-    values[5] = item.isDividend ? "—" : number(item.quantity);
-    values[6] = item.isDividend ? "—" : money(item.price);
+    values[5] = item.isDividend
+      ? "—"
+      : item.side === "MOVE" ? `${number(item.quantity)} → ${number(item.target_quantity)}` : number(item.quantity);
+    values[6] = item.isDividend
+      ? "—"
+      : item.side === "MOVE" ? money(item.transfer_value) : money(item.price);
     values[7] = money(item.total);
     return `<tr>${values.map((value) => `<td>${esc(value ?? "—")}</td>`).join("")}</tr>`;
   }).join("");
@@ -78,7 +82,7 @@ function movementExportHtml(rows) {
 }
 
 function movementExportCsv(rows) {
-  const headers = ["Fecha", "Ticker", "Cartera", "Banco", "Tipo", "Unidades", "Precio unitario (EUR)", "Importe total (EUR)", "Notas"];
+  const headers = ["Fecha", "Activo", "Cartera", "Banco", "Tipo", "Unidades (origen → destino)", "Precio unitario / importe traspaso (EUR)", "Importe total (EUR)", "Notas"];
   const csvCell = (value) => {
     const text = String(value ?? "");
     const safeText = /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? `'${text}` : text;
@@ -145,8 +149,8 @@ function renderTransactions() {
     ? `Movimientos <span>de ${esc(scopedPortfolio.name)}.</span>`
     : "Movimientos <span>de inversión.</span>";
   $("#transactions-description").textContent = scopedPortfolio
-    ? `Compras, ventas y dividendos registrados en ${scopedPortfolio.name}.`
-    : "Compras, ventas y dividendos, siempre al día.";
+    ? `Compras, ventas, traspasos y dividendos registrados en ${scopedPortfolio.name}.`
+    : "Compras, ventas, traspasos y dividendos, siempre al día.";
   const rows = getFilteredMovementRows();
   const filterKey = JSON.stringify([
     $("#filter-ticker").value.trim().toUpperCase(),
@@ -164,7 +168,7 @@ function renderTransactions() {
     ? "No hay movimientos que coincidan con los filtros seleccionados."
     : "Aún no tienes movimientos ni dividendos registrados.";
   $("#transactions-body").innerHTML = rows.map((item) => `
-    <tr><td>${assetLabelMarkup(item.ticker)}${item.isDividend && item.notes ? `<small class="movement-note">${esc(item.notes)}</small>` : ""}</td><td>${esc(item.portfolio)}</td><td>${esc(item.bank || "—")}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : "Venta"}</span></td><td>${item.isDividend ? "—" : number(item.quantity)}</td><td>${item.isDividend ? "—" : money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td><td>${item.isDividend ? dividendActionsMarkup(item) : transactionActionsMarkup(item)}</td></tr>
+    <tr><td>${item.side === "MOVE" ? `${assetLabelMarkup(item.ticker)}<small class="movement-note">→ ${esc(item.target_ticker)}</small>` : assetLabelMarkup(item.ticker)}${item.isDividend && item.notes ? `<small class="movement-note">${esc(item.notes)}</small>` : ""}</td><td>${esc(item.portfolio)}</td><td>${esc(item.bank || "—")}</td><td><span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.isDividend ? "Dividendo" : item.side === "BUY" ? "Compra" : item.side === "SELL" ? "Venta" : "Traspaso"}</span></td><td>${item.isDividend ? "—" : item.side === "MOVE" ? `${number(item.quantity)} → ${number(item.target_quantity)}` : number(item.quantity)}</td><td>${item.isDividend ? "—" : item.side === "MOVE" ? money(item.transfer_value) : money(item.price)}</td><td>${money(item.total)}</td><td>${formatDate(item.traded_at)}</td><td>${item.isDividend ? dividendActionsMarkup(item) : transactionActionsMarkup(item)}</td></tr>
   `).join("");
   renderTransactionTimeline(filterTimelineRange(rows), rows.length > 0);
   renderTransactionCalendar(rows);
@@ -253,12 +257,12 @@ function showTimelineTooltip(items, trigger) {
           </div>
         </div>`
       : `<div class="timeline-tooltip-operation">
-          <div class="timeline-tooltip-operation-heading">${assetLabelMarkup(item.ticker)}<span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.side === "BUY" ? "Compra" : "Venta"}</span></div>
+          <div class="timeline-tooltip-operation-heading">${assetLabelMarkup(item.ticker)}${item.side === "MOVE" ? ` → ${esc(item.target_ticker)}` : ""}<span class="table-tag ${item.side === "SELL" ? "sell" : ""}">${item.side === "BUY" ? "Compra" : item.side === "SELL" ? "Venta" : "Traspaso"}</span></div>
           <div class="timeline-tooltip-grid">
             <div class="timeline-detail-item"><small>CARTERA</small><strong>${esc(item.portfolio)}</strong></div>
-            <div class="timeline-detail-item"><small>BANCO</small><strong>${esc(item.bank || "—")}</strong></div>
-            <div class="timeline-detail-item"><small>UNIDADES</small><strong>${number(item.quantity)}</strong></div>
-            <div class="timeline-detail-item"><small>PRECIO</small><strong>${money(item.price)}</strong></div>
+            ${item.side !== "MOVE" ? `<div class="timeline-detail-item"><small>BANCO</small><strong>${esc(item.bank || "—")}</strong></div>` : ""}
+            <div class="timeline-detail-item"><small>${item.side === "MOVE" ? "PARTICIPACIONES ORIGEN → DESTINO" : "UNIDADES"}</small><strong>${item.side === "MOVE" ? `${number(item.quantity)} → ${number(item.target_quantity)}` : number(item.quantity)}</strong></div>
+            <div class="timeline-detail-item"><small>${item.side === "MOVE" ? "IMPORTE TRASPASADO" : "PRECIO"}</small><strong>${money(item.side === "MOVE" ? item.transfer_value : item.price)}</strong></div>
             <div class="timeline-detail-item timeline-tooltip-total"><small>TOTAL</small><strong>${money(item.total)}</strong></div>
           </div>
         </div>`
@@ -362,7 +366,7 @@ function renderTransactionTimeline(rows, hasMovements) {
             ? "BUY"
             : "MIXED";
       const label = items.length === 1
-        ? `${items[0].ticker} · ${items[0].isDividend ? "Dividendo" : items[0].side === "BUY" ? "Compra" : "Venta"}`
+        ? `${items[0].ticker}${items[0].side === "MOVE" ? ` → ${items[0].target_ticker}` : ""} · ${items[0].isDividend ? "Dividendo" : items[0].side === "BUY" ? "Compra" : items[0].side === "SELL" ? "Venta" : "Traspaso"}`
         : `${items.length} movimientos`;
       return `<button type="button" class="timeline-event" data-side="${side}" data-timeline-date="${day}" aria-label="${esc(`${date}: ${items.length} ${items.length === 1 ? "movimiento" : "movimientos"}`)}">
         <span class="timeline-point" aria-hidden="true"></span>
@@ -440,7 +444,7 @@ function renderTransactionDayDetails(day) {
   }
 
   panel.classList.remove("hidden");
-  panel.innerHTML = `<div class="dividend-day-details-heading"><strong>${esc(formatDate(day))}</strong><b>${items.length} ${items.length === 1 ? "movimiento" : "movimientos"}</b></div><ul>${items.map((item) => `<li><span>${assetLabelMarkup(item.ticker)}<small>${item.isDividend ? `Dividendo · ${esc(item.portfolio)}${item.notes ? ` · ${esc(item.notes)}` : ""}` : `${item.side === "BUY" ? "Compra" : "Venta"} · ${esc(item.portfolio)} · ${esc(item.bank || "—")} · ${number(item.quantity)} ${Number(item.quantity) === 1 ? "unidad" : "unidades"} × ${money(item.price)}`}</small></span><strong>${money(item.total)}</strong></li>`).join("")}</ul>`;
+  panel.innerHTML = `<div class="dividend-day-details-heading"><strong>${esc(formatDate(day))}</strong><b>${items.length} ${items.length === 1 ? "movimiento" : "movimientos"}</b></div><ul>${items.map((item) => `<li><span>${item.side === "MOVE" ? `${assetLabelMarkup(item.ticker)} → ${esc(item.target_ticker)}` : assetLabelMarkup(item.ticker)}<small>${item.isDividend ? `Dividendo · ${esc(item.portfolio)}${item.notes ? ` · ${esc(item.notes)}` : ""}` : `${item.side === "BUY" ? "Compra" : item.side === "SELL" ? "Venta" : "Traspaso"} · ${esc(item.portfolio)} · ${item.side === "MOVE" ? `${number(item.quantity)} → ${number(item.target_quantity)} participaciones · ${money(item.transfer_value)}` : `${esc(item.bank || "—")} · ${number(item.quantity)} ${Number(item.quantity) === 1 ? "unidad" : "unidades"} × ${money(item.price)}`}`}</small></span><strong>${money(item.total)}</strong></li>`).join("")}</ul>`;
 }
 
 function moveTransactionCalendarMonth(offset) {

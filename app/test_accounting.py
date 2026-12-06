@@ -15,6 +15,7 @@ from app.main import (
     Base,
     Dividend,
     DividendInput,
+    FundTransferInput,
     MarketAssetName,
     MarketPriceHistory,
     MarketQuote,
@@ -29,14 +30,17 @@ from app.main import (
     change_password,
     current_asset_name,
     create_dividend,
+    create_fund_transfer,
     create_transaction,
     delete_portfolio,
     delete_position,
     ensure_dividend_bank_column,
+    ensure_fund_transfer_columns,
     ensure_transaction_bank_column,
     ensure_user_theme_column,
     fundamental_analysis,
     history_period_for_span,
+    history_series_data,
     list_dividends,
     market_asset_names,
     me,
@@ -70,6 +74,16 @@ def trade(portfolio_id: int, side: str, quantity: str, price: str, day: int) -> 
         quantity=Decimal(quantity),
         price=Decimal(price),
         traded_at=date(2026, 1, day),
+    )
+
+
+def list_transactions_as_models(db: Session, user_id: int) -> list[Transaction]:
+    return list(
+        db.scalars(
+            select(Transaction)
+            .where(Transaction.user_id == user_id)
+            .order_by(Transaction.traded_at, Transaction.id)
+        )
     )
 
 
@@ -1108,6 +1122,33 @@ class PositionAccountingTests(unittest.TestCase):
             )
         engine.dispose()
 
+    def test_existing_transactions_get_idempotent_fund_transfer_columns(self):
+        engine = create_engine("sqlite://")
+        with engine.begin() as connection:
+            connection.execute(text(
+                "CREATE TABLE transactions (id INTEGER PRIMARY KEY, ticker TEXT)"
+            ))
+            connection.execute(text(
+                "INSERT INTO transactions (id, ticker) VALUES (1, 'ACME')"
+            ))
+            ensure_fund_transfer_columns(connection)
+            ensure_fund_transfer_columns(connection)
+
+            columns = {
+                column[1]
+                for column in connection.exec_driver_sql("PRAGMA table_info(transactions)")
+            }
+            self.assertTrue({
+                "target_ticker", "target_quantity", "transfer_value",
+            }.issubset(columns))
+            self.assertEqual(
+                connection.execute(
+                    text("SELECT ticker, target_ticker FROM transactions WHERE id = 1")
+                ).one(),
+                ("ACME", None),
+            )
+        engine.dispose()
+
     def test_existing_users_get_an_idempotent_theme_preference_migration(self):
         engine = create_engine("sqlite://")
         with engine.begin() as connection:
@@ -1407,6 +1448,214 @@ class PositionAccountingTests(unittest.TestCase):
                 db.scalar(select(func.count()).select_from(Transaction).where(Transaction.user_id == other_user.id)),
                 1,
             )
+        engine.dispose()
+
+    def test_fund_transfers_preserve_original_cost_and_expose_both_returns(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        first_day = date.today() - timedelta(days=4)
+        second_day = first_day + timedelta(days=1)
+        third_day = second_day + timedelta(days=1)
+        fourth_day = third_day + timedelta(days=1)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            portfolio = Portfolio(user_id=owner.id, name="Fondos", strategy="Fondos de acumulación")
+            db.add(portfolio)
+            db.commit()
+            create_transaction(
+                TransactionInput(
+                    portfolio_id=portfolio.id,
+                    ticker="FONDOA",
+                    side="BUY",
+                    asset_type="fondo",
+                    bank="MyInvestor",
+                    quantity=Decimal("10"),
+                    price=Decimal("10"),
+                    traded_at=first_day,
+                ),
+                owner,
+                db,
+            )
+
+            transfer = FundTransferInput(
+                portfolio_id=portfolio.id,
+                source_ticker="FONDOA",
+                target_ticker="FONDOB",
+                source_quantity=Decimal("4"),
+                target_quantity=Decimal("2"),
+                transfer_value=Decimal("60"),
+                traded_at=second_day,
+            )
+            result = create_fund_transfer(transfer, owner, db)
+            transfer_row = db.get(Transaction, result["id"])
+            self.assertEqual(transfer_row.side, "MOVE")
+            self.assertEqual(transfer_row.price, Decimal("15"))
+            self.assertEqual(transfer_row.transfer_value, Decimal("60"))
+
+            positions = calculate_positions(list_transactions_as_models(db, owner.id))
+            self.assertEqual(positions[(portfolio.id, "FONDOA")]["quantity"], Decimal("6"))
+            self.assertEqual(positions[(portfolio.id, "FONDOB")]["quantity"], Decimal("2"))
+            self.assertEqual(positions[(portfolio.id, "FONDOB")]["average_cost"], Decimal("30"))
+            self.assertEqual(positions[(portfolio.id, "FONDOB")]["original_average_cost"], Decimal("20"))
+
+            payload = portfolio_payload(
+                portfolio,
+                positions,
+                {"FONDOA": 10.0, "FONDOB": 35.0},
+                {"FONDOA": "fondo", "FONDOB": "fondo"},
+            )
+            destination = next(item for item in payload["positions"] if item["ticker"] == "FONDOB")
+            self.assertEqual(payload["invested_value"], 100.0)
+            self.assertEqual(destination["change_percent"], (35 / 30 - 1) * 100)
+            self.assertEqual(destination["cumulative_gain"], 30.0)
+            self.assertAlmostEqual(destination["cumulative_gain_percent"], 75.0)
+            self.assertTrue(destination["has_transfer_origin"])
+
+            create_transaction(
+                TransactionInput(
+                    portfolio_id=portfolio.id,
+                    ticker="FONDOB",
+                    side="BUY",
+                    asset_type="fondo",
+                    bank="MyInvestor",
+                    quantity=Decimal("1"),
+                    price=Decimal("40"),
+                    traded_at=third_day,
+                ),
+                owner,
+                db,
+            )
+            create_fund_transfer(
+                FundTransferInput(
+                    portfolio_id=portfolio.id,
+                    source_ticker="FONDOB",
+                    target_ticker="FONDOC",
+                    source_quantity=Decimal("1"),
+                    target_quantity=Decimal("0.5"),
+                    transfer_value=Decimal("50"),
+                    traded_at=fourth_day,
+                ),
+                owner,
+                db,
+            )
+            positions = calculate_positions(list_transactions_as_models(db, owner.id))
+            self.assertEqual(positions[(portfolio.id, "FONDOB")]["quantity"], Decimal("2"))
+            self.assertEqual(positions[(portfolio.id, "FONDOB")]["original_average_cost"], Decimal("80") / Decimal("3"))
+            self.assertEqual(positions[(portfolio.id, "FONDOC")]["quantity"], Decimal("0.5"))
+            self.assertLess(
+                abs(
+                    positions[(portfolio.id, "FONDOC")]["original_average_cost"]
+                    - Decimal("160") / Decimal("3")
+                ),
+                Decimal("0.00000001"),
+            )
+            self.assertEqual(
+                portfolio_payload(
+                    portfolio,
+                    positions,
+                    {"FONDOA": 10.0, "FONDOB": 40.0, "FONDOC": 100.0},
+                    {"FONDOA": "fondo", "FONDOB": "fondo", "FONDOC": "fondo"},
+                )["invested_value"],
+                140.0,
+            )
+
+            with patch(
+                "app.services.history.resolve_market_history",
+                side_effect=lambda ticker, period, start, end, session: (
+                    ({first_day: 10.0, second_day: 10.0}, False)
+                    if ticker == "FONDOA"
+                    else ({second_day: 30.0}, False)
+                ),
+            ):
+                history = history_series_data(
+                    list_transactions_as_models(db, owner.id),
+                    first_day,
+                    second_day,
+                    "custom",
+                    db,
+                )
+            self.assertEqual(
+                [point["value"] for point in history["series"][0]["invested_points"]],
+                [100.0, 100.0],
+            )
+        engine.dispose()
+
+    def test_fund_transfers_reject_insufficient_units_and_cannot_be_edited_or_orphaned(self):
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            owner = User(email="owner@example.com", password_hash="unused")
+            db.add(owner)
+            db.commit()
+            portfolio = Portfolio(user_id=owner.id, name="Fondos", strategy="Indexada")
+            db.add(portfolio)
+            db.commit()
+            create_transaction(
+                TransactionInput(
+                    portfolio_id=portfolio.id,
+                    ticker="FONDOA",
+                    side="BUY",
+                    asset_type="fondo",
+                    bank="MyInvestor",
+                    quantity=Decimal("2"),
+                    price=Decimal("10"),
+                    traded_at=date.today() - timedelta(days=2),
+                ),
+                owner,
+                db,
+            )
+            invalid_transfer = FundTransferInput(
+                portfolio_id=portfolio.id,
+                source_ticker="FONDOA",
+                target_ticker="FONDOB",
+                source_quantity=Decimal("3"),
+                target_quantity=Decimal("3"),
+                transfer_value=Decimal("30"),
+                traded_at=date.today() - timedelta(days=1),
+            )
+            with self.assertRaises(HTTPException) as insufficient_units:
+                create_fund_transfer(invalid_transfer, owner, db)
+            self.assertEqual(insufficient_units.exception.status_code, 422)
+
+            valid_transfer = invalid_transfer.model_copy(update={
+                "source_quantity": Decimal("1"),
+                "target_quantity": Decimal("1"),
+                "transfer_value": Decimal("10"),
+            })
+            transfer_id = create_fund_transfer(valid_transfer, owner, db)["id"]
+            with self.assertRaises(HTTPException) as edit_error:
+                update_transaction(
+                    transfer_id,
+                    TransactionInput(
+                        portfolio_id=portfolio.id,
+                        ticker="FONDOA",
+                        side="BUY",
+                        asset_type="fondo",
+                        bank="MyInvestor",
+                        quantity=Decimal("1"),
+                        price=Decimal("10"),
+                        traded_at=date.today(),
+                    ),
+                    owner,
+                    db,
+                )
+            self.assertEqual(edit_error.exception.status_code, 422)
+            with self.assertRaises(HTTPException) as position_error:
+                delete_position(portfolio.id, "FONDOB", owner, db)
+            self.assertEqual(position_error.exception.status_code, 409)
+
+            self.assertEqual(remove_transaction(transfer_id, owner, db), {"ok": True})
+            self.assertNotIn((portfolio.id, "FONDOB"), calculate_positions(list_transactions_as_models(db, owner.id)))
         engine.dispose()
 
 

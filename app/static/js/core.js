@@ -102,9 +102,10 @@ function dividendActionsMarkup(dividend) {
 }
 
 function transactionActionsMarkup(transaction) {
-  const operation = transaction.side === "SELL" ? "venta" : "compra";
+  const isTransfer = transaction.side === "MOVE";
+  const operation = isTransfer ? "traspaso" : transaction.side === "SELL" ? "venta" : "compra";
   return `<div class="position-purchase-actions">
-    <button type="button" class="position-edit-link" data-edit-transaction="${transaction.id}" aria-label="Editar ${operation} de ${esc(transaction.ticker)}" title="Editar ${operation}">${uiIcon("pencil", 14)}</button>
+    ${isTransfer ? "" : `<button type="button" class="position-edit-link" data-edit-transaction="${transaction.id}" aria-label="Editar ${operation} de ${esc(transaction.ticker)}" title="Editar ${operation}">${uiIcon("pencil", 14)}</button>`}
     <button type="button" class="position-delete-link" data-delete-transaction="${transaction.id}" data-transaction-ticker="${esc(transaction.ticker)}" aria-label="Borrar ${operation} de ${esc(transaction.ticker)}">${uiIcon("trash", 13, "leading-icon")}Borrar</button>
   </div>`;
 }

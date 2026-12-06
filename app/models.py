@@ -87,6 +87,9 @@ class Transaction(Base):
     bank: Mapped[str] = mapped_column(String(50), default="", server_default=text("''"))
     quantity: Mapped[Decimal] = mapped_column(Numeric(20, 8))
     price: Mapped[Decimal] = mapped_column(Numeric(20, 8))
+    target_ticker: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    target_quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
+    transfer_value: Mapped[Decimal | None] = mapped_column(Numeric(20, 8), nullable=True)
     traded_at: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -169,6 +172,24 @@ class TransactionInput(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("Introduce el nombre del banco")
+        return value
+
+
+class FundTransferInput(BaseModel):
+    portfolio_id: int
+    source_ticker: str = Field(min_length=1, max_length=20)
+    target_ticker: str = Field(min_length=1, max_length=20)
+    source_quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    target_quantity: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    transfer_value: Decimal = Field(gt=0, max_digits=20, decimal_places=8)
+    traded_at: date
+
+    @field_validator("source_ticker", "target_ticker")
+    @classmethod
+    def normalize_ticker(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not value:
+            raise ValueError("El ticker no puede estar vacío")
         return value
 
 

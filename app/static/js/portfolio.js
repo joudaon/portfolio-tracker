@@ -359,7 +359,7 @@ function renderPositions(focusTicker = "") {
   }
   $("#positions-portfolio-title").textContent = portfolio.name;
   $("#positions-strategy").textContent = `Estrategia · ${portfolio.strategy}`;
-  $("#positions-count").textContent = `${portfolio.positions.length} posiciones abiertas · despliega cada activo para ver sus compras.`;
+  $("#positions-count").textContent = `${portfolio.positions.length} posiciones abiertas · despliega cada activo para ver sus compras y traspasos.`;
   $("#positions-empty").classList.toggle("hidden", portfolio.positions.length > 0);
   $("#positions-list").classList.toggle("hidden", portfolio.positions.length === 0);
   const sortBy = $("#position-sort").value;
@@ -387,10 +387,12 @@ function renderPositions(focusTicker = "") {
   $("#positions-list").innerHTML = sortedPositions.map((position) => {
     const assetType = assetTypeNames[position.asset_type] || "Acción";
     const positionTransactions = transactions.filter(
-      (item) => item.portfolio_id === portfolio.id && item.ticker === position.ticker
+      (item) => item.portfolio_id === portfolio.id
+        && (item.ticker === position.ticker || item.target_ticker === position.ticker)
     );
     const purchases = openPurchaseLots(portfolio.id, position.ticker);
     const saleCount = positionTransactions.filter((item) => item.side === "SELL").length;
+    const transferCount = positionTransactions.filter((item) => item.side === "MOVE").length;
     const positionDividends = dividends
       .filter((item) => item.portfolio_id === portfolio.id && item.ticker === position.ticker)
       .sort((left, right) => right.paid_at.localeCompare(left.paid_at) || right.id - left.id);
@@ -401,6 +403,8 @@ function renderPositions(focusTicker = "") {
     const positionGainPercent = position.market_value == null
       ? null
       : position.change_percent;
+    const cumulativeGain = position.cumulative_gain;
+    const cumulativeGainPercent = position.cumulative_gain_percent;
     const positionInvested = position.quantity * position.average_cost;
     const totalReturnWithDividends = positionGain == null
       ? null
@@ -418,7 +422,7 @@ function renderPositions(focusTicker = "") {
       return `
         <tr>
           <td>${formatDate(transaction.traded_at)}</td>
-          <td>${esc(transaction.bank || "—")}</td>
+          <td>${transaction.isTransfer ? `Traspaso desde ${esc(transaction.transferSource)}` : esc(transaction.bank || "—")}</td>
           <td>${number(transaction.quantity)}</td>
           <td>${openQuantity > 0 ? number(openQuantity) : '<span class="position-lot-closed">Sin unidades</span>'}</td>
           <td>${money(transaction.price)}</td>
@@ -426,8 +430,8 @@ function renderPositions(focusTicker = "") {
           <td>${money(currentValue)}</td>
           <td><span class="${trendClass(gain)}">${signedMoney(gain)}<small>${signedPercent(gainPercent)}</small></span></td>
           <td class="position-purchase-actions">
-            <button type="button" class="position-edit-link" data-edit-transaction="${transaction.id}" aria-label="Editar compra de ${esc(position.ticker)}" title="Editar compra">${uiIcon("pencil", 14)}</button>
-            <button type="button" class="position-delete-link" data-delete-transaction="${transaction.id}" data-transaction-ticker="${esc(position.ticker)}" aria-label="Borrar compra de ${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Borrar</button>
+            ${transaction.isTransfer ? "" : `<button type="button" class="position-edit-link" data-edit-transaction="${transaction.id}" aria-label="Editar compra de ${esc(position.ticker)}" title="Editar compra">${uiIcon("pencil", 14)}</button>`}
+            <button type="button" class="position-delete-link" data-delete-transaction="${transaction.id}" data-transaction-ticker="${esc(position.ticker)}" aria-label="Borrar ${transaction.isTransfer ? "traspaso" : "compra"} de ${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Borrar</button>
           </td>
         </tr>
       `;
@@ -439,12 +443,13 @@ function renderPositions(focusTicker = "") {
         <span class="position-history-metric"><small>PRECIO ACTUAL</small><b>${money(position.price)}</b></span>
         <span class="position-history-metric"><small>VALOR ACTUAL</small><b>${money(position.market_value)}</b></span>
         <span class="position-history-metric position-return-metric"><small>REVALORIZACIÓN</small><b class="${trendClass(positionGain)}">${signedMoney(positionGain)}</b><small class="${trendClass(positionGainPercent)}">${signedPercent(positionGainPercent)}</small></span>
+        ${position.has_transfer_origin ? `<span class="position-history-metric position-return-metric"><small>RENTABILIDAD TOTAL DESDE EL ORIGEN</small><b class="${trendClass(cumulativeGain)}">${signedMoney(cumulativeGain)}</b><small class="${trendClass(cumulativeGainPercent)}">${signedPercent(cumulativeGainPercent)}</small></span>` : ""}
         <span class="position-history-metric position-dividend-metric"><small>DIVIDENDOS ACUMULADOS</small><b>${money(dividendTotal)}</b><span class="position-dividend-return"><small>REVALORIZACIÓN CON DIVIDENDOS</small><b class="${trendClass(totalReturnWithDividends)}">${signedMoney(totalReturnWithDividends)}</b><small class="${trendClass(totalReturnWithDividendsPercent)}">${signedPercent(totalReturnWithDividendsPercent)}</small></span></span>
-        <span class="position-history-toggle"><span class="position-history-toggle-copy"><b>${purchases.length} ${purchases.length === 1 ? "compra" : "compras"}</b><small>${positionDividends.length} ${positionDividends.length === 1 ? "dividendo" : "dividendos"} · ${saleCount} ${saleCount === 1 ? "venta" : "ventas"}</small></span>${uiIcon("chevron-down", 14)}</span>
+        <span class="position-history-toggle"><span class="position-history-toggle-copy"><b>${purchases.length} ${purchases.length === 1 ? "entrada" : "entradas"}</b><small>${positionDividends.length} ${positionDividends.length === 1 ? "dividendo" : "dividendos"} · ${saleCount} ${saleCount === 1 ? "venta" : "ventas"} · ${transferCount} ${transferCount === 1 ? "traspaso" : "traspasos"}</small></span>${uiIcon("chevron-down", 14)}</span>
       </summary>
       <div class="position-purchases">
-        <div class="position-purchases-heading"><b>Compras registradas</b><span>${purchases.length}</span><button class="position-delete-link" type="button" data-delete-position="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Eliminar posición</button></div>
-        ${purchases.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>BANCO</th><th>UNIDADES COMPRADAS</th><th>UNIDADES ACTUALES</th><th>PRECIO DE COMPRA</th><th>PRECIO ACTUAL</th><th>VALOR ACTUAL</th><th>REVALORIZACIÓN</th><th>ACCIONES</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>` : `<div class="position-purchases-empty">No hay compras registradas para este activo.</div>`}
+        <div class="position-purchases-heading"><b>Compras y traspasos recibidos</b><span>${purchases.length}</span><button class="position-delete-link" type="button" data-delete-position="${portfolio.id}" data-position-ticker="${esc(position.ticker)}">${uiIcon("trash", 13, "leading-icon")}Eliminar posición</button></div>
+        ${purchases.length ? `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>ORIGEN</th><th>UNIDADES RECIBIDAS</th><th>UNIDADES ACTUALES</th><th>PRECIO DE ENTRADA</th><th>PRECIO ACTUAL</th><th>VALOR ACTUAL</th><th>REVALORIZACIÓN</th><th>ACCIONES</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>` : `<div class="position-purchases-empty">No hay compras ni traspasos registrados para este activo.</div>`}
       </div>
       <section class="position-dividend-history" aria-label="Dividendos recibidos de ${esc(position.ticker)}">
         <div class="position-purchases-heading"><b>Dividendos recibidos</b><span>${positionDividends.length} ${positionDividends.length === 1 ? "pago" : "pagos"} · ${money(dividendTotal)}</span></div>
@@ -456,7 +461,26 @@ function renderPositions(focusTicker = "") {
 
 function openPurchaseLots(portfolioId, ticker) {
   const history = transactions
-    .filter((item) => item.portfolio_id === portfolioId && item.ticker === ticker)
+    .filter((item) => item.portfolio_id === portfolioId)
+    .flatMap((item) => {
+      if (item.side === "MOVE") {
+        const events = [];
+        if (item.ticker === ticker) events.push({ ...item, side: "SELL" });
+        if (item.target_ticker === ticker) {
+          events.push({
+            ...item,
+            ticker: item.target_ticker,
+            side: "BUY",
+            quantity: item.target_quantity,
+            price: item.transfer_value / item.target_quantity,
+            isTransfer: true,
+            transferSource: item.ticker,
+          });
+        }
+        return events;
+      }
+      return item.ticker === ticker ? [item] : [];
+    })
     .sort((a, b) => a.traded_at.localeCompare(b.traded_at) || a.id - b.id);
   const lots = [];
   let openQuantity = 0;

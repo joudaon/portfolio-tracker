@@ -45,6 +45,14 @@ function bankFieldMarkup(selectedBank = "") {
     </label>`;
 }
 
+function fundTransferSourceOptions(portfolioId, selectedTicker = "") {
+  const portfolio = overviewData.portfolios.find((item) => item.id === Number(portfolioId));
+  const funds = (portfolio?.positions || []).filter((position) => position.asset_type === "fondo");
+  return funds.map((position) =>
+    `<option value="${esc(position.ticker)}" ${selectedTicker === position.ticker ? "selected" : ""}>${esc(position.ticker)} · ${number(position.quantity)} disponibles</option>`
+  ).join("");
+}
+
 function openDataForm(kind, transaction = null, dividend = null) {
   if (kind !== "portfolio" && overviewData.portfolios.length === 0) {
     showToast("Crea primero una cartera para registrar tus datos.", true);
@@ -55,6 +63,13 @@ function openDataForm(kind, transaction = null, dividend = null) {
   const availablePortfolios = selectedPortfolioId
     ? overviewData.portfolios.filter((portfolio) => portfolio.id === selectedPortfolioId)
     : overviewData.portfolios;
+  const transferPortfolios = availablePortfolios.filter((portfolio) =>
+    portfolio.positions.some((position) => position.asset_type === "fondo")
+  );
+  if (kind === "transfer" && transferPortfolios.length === 0) {
+    showToast("Necesitas una posición abierta clasificada como fondo para iniciar un traspaso.", true);
+    return;
+  }
   const dividendPortfolios = availablePortfolios.filter((portfolio) =>
     portfolio.positions.length > 0 || editingDividend && portfolio.id === dividend.portfolio_id
   );
@@ -70,7 +85,9 @@ function openDataForm(kind, transaction = null, dividend = null) {
   const selectedDividendPortfolio = dividendPortfolios.find((portfolio) => portfolio.id === dividend?.portfolio_id)
     || dividendPortfolios.find((portfolio) => portfolio.id === selectedPortfolioId)
     || dividendPortfolios[0];
-  const formPortfolios = kind === "dividend" ? dividendPortfolios : availablePortfolios;
+  const formPortfolios = kind === "dividend"
+    ? dividendPortfolios
+    : kind === "transfer" ? transferPortfolios : availablePortfolios;
   const portfolioOptions = formPortfolios.map((portfolio) => `
     <option value="${portfolio.id}" ${transaction?.portfolio_id === portfolio.id || dividend?.portfolio_id === portfolio.id || kind === "dividend" && !dividend && portfolio.id === selectedDividendPortfolio.id ? "selected" : ""}>${esc(portfolio.name)}</option>
   `).join("");
@@ -99,6 +116,19 @@ function openDataForm(kind, transaction = null, dividend = null) {
       <label>Precio por unidad (€)<input name="price" required type="number" min="0.00000001" step="any" placeholder="185,50" value="${transaction ? esc(transaction.price) : ""}"></label>
       <label>Fecha<input name="traded_at" required type="date" value="${esc(transaction?.traded_at || today)}"></label>
       <button class="button button-accent button-full" type="submit">${transaction ? "Guardar cambios" : "Guardar movimiento"} ${uiIcon("arrow-up-right", 16)}</button>`;
+  } else if (kind === "transfer") {
+    const defaultPortfolio = transferPortfolios.find((portfolio) => portfolio.id === selectedPortfolioId)
+      || transferPortfolios[0];
+    form.innerHTML = `
+      <label>Cartera<select name="portfolio_id" required>${portfolioOptions}</select></label>
+      <label>Fondo de origen<select name="source_ticker" required>${fundTransferSourceOptions(defaultPortfolio.id)}</select></label>
+      <label>Fondo de destino<input name="target_ticker" required maxlength="20" pattern="[A-Za-z0-9.^=-]{1,20}" placeholder="Ej. ES0123456789"></label>
+      <label>Participaciones traspasadas<input name="source_quantity" required type="number" min="0.00000001" step="any" placeholder="10"></label>
+      <label>Participaciones recibidas<input name="target_quantity" required type="number" min="0.00000001" step="any" placeholder="9,5"></label>
+      <label>Importe traspasado (€)<input name="transfer_value" required type="number" min="0.00000001" step="any" placeholder="1.250,00"></label>
+      <label>Fecha del traspaso<input name="traded_at" required type="date" value="${today}"></label>
+      <p class="form-help full-width">No se registra como una venta. El importe y las participaciones permiten calcular la rentabilidad del fondo de destino y conservar el coste original del fondo de origen.</p>
+      <button class="button button-accent button-full" type="submit">Guardar traspaso ${uiIcon("arrow-up-right", 16)}</button>`;
   } else {
     $("#form-title").textContent = editingDividend ? "Editar dividendo" : "Añadir dividendo";
     $("#form-description").textContent = editingDividend
@@ -120,7 +150,7 @@ function openDataForm(kind, transaction = null, dividend = null) {
   else delete form.dataset.dividendId;
   if (kind === "portfolio") {
     configureCustomInput("strategy", "[data-custom-strategy-field]", "custom_strategy", customStrategyValue);
-  } else {
+  } else if (kind === "transaction" || kind === "dividend") {
     configureCustomInput("bank", "[data-custom-bank-field]", "custom_bank", customBankValue);
   }
   if (kind === "transaction") {
@@ -133,6 +163,11 @@ function openDataForm(kind, transaction = null, dividend = null) {
   if (kind === "dividend") {
     form.querySelector('[name="portfolio_id"]').addEventListener("change", (event) => {
       form.querySelector('[name="ticker"]').innerHTML = dividendTickerOptions(event.target.value);
+    });
+  }
+  if (kind === "transfer") {
+    form.querySelector('[name="portfolio_id"]').addEventListener("change", (event) => {
+      form.querySelector('[name="source_ticker"]').innerHTML = fundTransferSourceOptions(event.target.value);
     });
   }
   $("#form-modal").classList.remove("hidden");
@@ -177,7 +212,9 @@ $("#data-form").addEventListener("submit", async (event) => {
     ? "/api/portfolios"
     : kind === "transaction"
       ? editingTransaction ? `/api/transactions/${transactionId}` : "/api/transactions"
-      : editingDividend ? `/api/dividends/${dividendId}` : "/api/dividends";
+      : kind === "transfer"
+        ? "/api/fund-transfers"
+        : editingDividend ? `/api/dividends/${dividendId}` : "/api/dividends";
   try {
     await api(endpoint, {
       method: editingTransaction || editingDividend ? "PATCH" : "POST",
@@ -191,6 +228,8 @@ $("#data-form").addEventListener("submit", async (event) => {
         ? "Cartera creada correctamente."
         : kind === "transaction"
           ? editingTransaction ? "Movimiento actualizado." : "Movimiento guardado."
+          : kind === "transfer"
+            ? "Traspaso de fondo guardado."
           : editingDividend ? "Dividendo actualizado." : "Dividendo guardado."
     );
   } catch (error) {
@@ -335,7 +374,7 @@ async function deletePosition(portfolioId, ticker) {
   if (!portfolio) return;
   const confirmed = await requestConfirmation(
     "¿Eliminar esta posición?",
-    `Se borrarán permanentemente ${ticker}, todas sus compras, ventas y dividendos de "${portfolio.name}".`,
+    `Se borrarán permanentemente ${ticker}, todas sus compras, ventas y dividendos de "${portfolio.name}". Si tiene traspasos vinculados, tendrás que borrarlos primero.`,
     "Eliminar posición"
   );
   if (!confirmed) return;
@@ -352,10 +391,13 @@ async function deletePosition(portfolioId, ticker) {
 async function deleteTransaction(transactionId, ticker) {
   const transaction = transactions.find((item) => item.id === transactionId);
   if (!transaction) return;
-  const operation = transaction.side === "SELL" ? "venta" : "compra";
-  const deletionDescription = transaction.side === "SELL"
-    ? `Se eliminará la venta de ${ticker}.`
-    : `Se eliminará la compra de ${ticker}. La operación se rechazará si una venta posterior necesita estas unidades.`;
+  const isTransfer = transaction.side === "MOVE";
+  const operation = isTransfer ? "traspaso" : transaction.side === "SELL" ? "venta" : "compra";
+  const deletionDescription = isTransfer
+    ? `Se eliminará el traspaso de ${transaction.ticker} a ${transaction.target_ticker}. Se conservará solo si el resto de movimientos sigue siendo válido.`
+    : transaction.side === "SELL"
+      ? `Se eliminará la venta de ${ticker}.`
+      : `Se eliminará la compra de ${ticker}. La operación se rechazará si una venta posterior necesita estas unidades.`;
   const confirmed = await requestConfirmation(
     `¿Borrar esta ${operation}?`,
     deletionDescription,
@@ -394,6 +436,8 @@ async function deleteDividend(dividendId, ticker) {
 $("#new-transaction").addEventListener("click", () => openDataForm("transaction"));
 $("#new-transaction-page").addEventListener("click", () => openDataForm("transaction"));
 $("#new-transaction-positions").addEventListener("click", () => openDataForm("transaction"));
+$("#new-fund-transfer-page").addEventListener("click", () => openDataForm("transfer"));
+$("#new-fund-transfer-positions").addEventListener("click", () => openDataForm("transfer"));
 $("#new-dividend").addEventListener("click", () => openDataForm("dividend"));
 $("#new-dividend-page").addEventListener("click", () => openDataForm("dividend"));
 $("#new-dividend-positions").addEventListener("click", () => openDataForm("dividend"));

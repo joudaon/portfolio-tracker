@@ -101,6 +101,9 @@ erDiagram
         string side
         decimal quantity
         decimal price
+        string target_ticker
+        decimal target_quantity
+        decimal transfer_value
         date traded_at
     }
     DIVIDENDS {
@@ -123,6 +126,9 @@ Las tablas `market_quotes`, `market_asset_names` y `market_price_history` guarda
 - Registro, edición y eliminación de compras y ventas, con banco conocido o nombre personalizado.
 - Validación de ventas para impedir vender más unidades de las disponibles en esa secuencia de operaciones.
 - Cálculo del precio medio ponderado de compra y unidades abiertas por ticker y cartera.
+- Traspasos entre fondos sin registrarlos como ventas; se conservan las participaciones de origen/destino y el importe transferido.
+- Rentabilidad local del fondo de destino desde el traspaso y rentabilidad acumulada desde el coste original del fondo de origen, también a través de varios traspasos.
+- Los traspasos mantienen el coste invertido total y se muestran como salidas/entradas en las series históricas, sin crear una aportación nueva.
 - Registro, edición y eliminación de dividendos, con banco opcional y filtros por ticker y cartera.
 - Resumen con el valor total, carteras y gráficos de distribución por activo, ticker y estrategia.
 - Historial estimado de cartera y patrimonio, con selección de periodo y desglose disponible.
@@ -155,6 +161,7 @@ FastAPI publica documentación OpenAPI en `/docs` y el esquema en `/openapi.json
 | `POST /api/portfolios` · `DELETE /api/portfolios/{id}` · `DELETE /api/portfolios/{id}/positions/{ticker}` | Crear carteras, borrar una cartera o eliminar una posición. |
 | `GET /api/transactions` · `POST /api/transactions` | Consultar y registrar operaciones. |
 | `PATCH /api/transactions/{id}` · `DELETE /api/transactions/{id}` | Editar y borrar operaciones. |
+| `POST /api/fund-transfers` | Registrar un traspaso entre dos fondos de una misma cartera. |
 | `GET /api/dividends` · `POST /api/dividends` | Consultar y registrar dividendos. |
 | `PATCH /api/dividends/{id}` · `DELETE /api/dividends/{id}` | Editar y borrar dividendos. |
 | `GET /api/history` · `GET /api/portfolios/{id}/history` | Series históricas globales y por cartera. |

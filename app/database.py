@@ -41,6 +41,22 @@ def ensure_dividend_bank_column(connection: Connection) -> None:
         )
 
 
+def ensure_fund_transfer_columns(connection: Connection) -> None:
+    transaction_columns = {
+        column["name"] for column in inspect(connection).get_columns("transactions")
+    }
+    definitions = {
+        "target_ticker": "VARCHAR(20)",
+        "target_quantity": "NUMERIC(20, 8)",
+        "transfer_value": "NUMERIC(20, 8)",
+    }
+    for column, definition in definitions.items():
+        if column not in transaction_columns:
+            connection.execute(
+                text(f"ALTER TABLE transactions ADD COLUMN {column} {definition}")
+            )
+
+
 def ensure_user_theme_column(connection: Connection) -> None:
     user_columns = {
         column["name"] for column in inspect(connection).get_columns("users")
@@ -59,6 +75,7 @@ def create_tables() -> None:
     with engine.begin() as connection:
         ensure_transaction_bank_column(connection)
         ensure_dividend_bank_column(connection)
+        ensure_fund_transfer_columns(connection)
         ensure_user_theme_column(connection)
     with SessionLocal() as db:
         known_assets = set(db.execute(select(Asset.user_id, Asset.ticker)).all())

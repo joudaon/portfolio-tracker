@@ -13,7 +13,7 @@ from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
@@ -24,6 +24,7 @@ from app.database import (
     create_tables,
     engine,
     ensure_dividend_bank_column,
+    ensure_fund_transfer_columns,
     ensure_transaction_bank_column,
     ensure_user_theme_column,
     get_db,
@@ -33,6 +34,7 @@ from app.models import (
     Base,
     Dividend,
     DividendInput,
+    FundTransferInput,
     LoginInput,
     MarketAssetName,
     MarketPriceHistory,
@@ -131,6 +133,21 @@ def validate_dividend_position(
             status_code=422,
             detail="El ticker debe tener una posición abierta en la cartera seleccionada",
         )
+
+
+def has_fund_transfer(db: Session, user_id: int, ticker: str) -> bool:
+    return db.scalar(
+        select(Transaction.id)
+        .where(
+            Transaction.user_id == user_id,
+            Transaction.side == "MOVE",
+            or_(
+                Transaction.ticker == ticker,
+                Transaction.target_ticker == ticker,
+            ),
+        )
+        .limit(1)
+    ) is not None
 
 
 @app.get("/")
@@ -264,6 +281,13 @@ def market_asset_names(
         select(Transaction.ticker).where(Transaction.user_id == user.id)
     ))
     tickers.update(db.scalars(
+        select(Transaction.target_ticker).where(
+            Transaction.user_id == user.id,
+            Transaction.side == "MOVE",
+            Transaction.target_ticker.is_not(None),
+        )
+    ))
+    tickers.update(db.scalars(
         select(Dividend.ticker).where(Dividend.user_id == user.id)
     ))
     names = resolve_asset_names(sorted(tickers), db)
@@ -358,12 +382,34 @@ def delete_position(
         .where(
             Transaction.user_id == user.id,
             Transaction.portfolio_id == portfolio.id,
-            Transaction.ticker == ticker,
+            or_(
+                Transaction.ticker == ticker,
+                (Transaction.side == "MOVE") & (Transaction.target_ticker == ticker),
+            ),
         )
         .limit(1)
     )
     if transaction_exists is None:
         raise HTTPException(status_code=404, detail="No se encontró esa posición")
+
+    linked_transfer = db.scalar(
+        select(Transaction.id)
+        .where(
+            Transaction.user_id == user.id,
+            Transaction.portfolio_id == portfolio.id,
+            Transaction.side == "MOVE",
+            or_(
+                Transaction.ticker == ticker,
+                Transaction.target_ticker == ticker,
+            ),
+        )
+        .limit(1)
+    )
+    if linked_transfer is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Elimina primero los traspasos vinculados a esta posición",
+        )
 
     db.execute(
         delete(Transaction).where(
@@ -414,7 +460,18 @@ def list_transactions(user: User = Depends(require_user), db: Session = Depends(
             "bank": item.bank,
             "quantity": float(item.quantity),
             "price": float(item.price),
-            "total": float(item.quantity * item.price),
+            "target_ticker": item.target_ticker,
+            "target_quantity": (
+                float(item.target_quantity) if item.target_quantity is not None else None
+            ),
+            "transfer_value": (
+                float(item.transfer_value) if item.transfer_value is not None else None
+            ),
+            "total": float(
+                item.transfer_value
+                if item.side == "MOVE" and item.transfer_value is not None
+                else item.quantity * item.price
+            ),
             "traded_at": item.traded_at.isoformat(),
         }
         for item in db.scalars(
@@ -445,11 +502,77 @@ def create_transaction(
         [*existing, transaction],
         {(data.portfolio_id, data.ticker)},
     )
+    if data.asset_type != "fondo" and has_fund_transfer(db, user.id, data.ticker):
+        raise HTTPException(
+            status_code=422,
+            detail="Los activos vinculados a un traspaso deben mantenerse clasificados como fondos",
+        )
     save_asset_type(db, user.id, data.ticker, data.asset_type)
     db.add(transaction)
     db.commit()
     db.refresh(transaction)
     return {"id": transaction.id}
+
+
+@app.post("/api/fund-transfers", status_code=201)
+def create_fund_transfer(
+    data: FundTransferInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    owned_portfolio(db, user.id, data.portfolio_id)
+    if data.source_ticker == data.target_ticker:
+        raise HTTPException(status_code=422, detail="El fondo de origen y destino deben ser distintos")
+    if not re.fullmatch(r"[A-Z0-9.^=-]{1,20}", data.source_ticker) or not re.fullmatch(
+        r"[A-Z0-9.^=-]{1,20}", data.target_ticker
+    ):
+        raise HTTPException(status_code=422, detail="Introduce tickers de fondo válidos")
+
+    source_asset = db.scalar(
+        select(Asset).where(
+            Asset.user_id == user.id,
+            Asset.ticker == data.source_ticker,
+        )
+    )
+    if source_asset is None or source_asset.asset_type != "fondo":
+        raise HTTPException(status_code=422, detail="El activo de origen debe estar clasificado como fondo")
+    target_asset = db.scalar(
+        select(Asset).where(
+            Asset.user_id == user.id,
+            Asset.ticker == data.target_ticker,
+        )
+    )
+    if target_asset is not None and target_asset.asset_type != "fondo":
+        raise HTTPException(status_code=422, detail="El activo de destino debe estar clasificado como fondo")
+    if target_asset is None and has_fund_transfer(db, user.id, data.target_ticker):
+        raise HTTPException(status_code=422, detail="El activo de destino debe estar clasificado como fondo")
+
+    existing = user_transactions(db, user.id, data.portfolio_id)
+    transfer = Transaction(
+        user_id=user.id,
+        portfolio_id=data.portfolio_id,
+        ticker=data.source_ticker,
+        side="MOVE",
+        bank="",
+        quantity=data.source_quantity,
+        price=data.transfer_value / data.source_quantity,
+        target_ticker=data.target_ticker,
+        target_quantity=data.target_quantity,
+        transfer_value=data.transfer_value,
+        traded_at=data.traded_at,
+    )
+    validate_transaction_sequence(
+        [*existing, transfer],
+        {
+            (data.portfolio_id, data.source_ticker),
+            (data.portfolio_id, data.target_ticker),
+        },
+    )
+    save_asset_type(db, user.id, data.target_ticker, "fondo")
+    db.add(transfer)
+    db.commit()
+    db.refresh(transfer)
+    return {"id": transfer.id}
 
 
 @app.patch("/api/transactions/{transaction_id}")
@@ -467,6 +590,11 @@ def update_transaction(
     )
     if transaction is None:
         raise HTTPException(status_code=404, detail="No se encontró ese movimiento")
+    if transaction.side == "MOVE":
+        raise HTTPException(
+            status_code=422,
+            detail="Los traspasos no se pueden editar; bórralo y regístralo de nuevo",
+        )
     owned_portfolio(db, user.id, data.portfolio_id)
     old_position = (transaction.portfolio_id, transaction.ticker)
     new_position = (data.portfolio_id, data.ticker)
@@ -488,6 +616,11 @@ def update_transaction(
     ]
     validate_transaction_sequence(candidate, {old_position, new_position})
 
+    if data.asset_type != "fondo" and has_fund_transfer(db, user.id, data.ticker):
+        raise HTTPException(
+            status_code=422,
+            detail="Los activos vinculados a un traspaso deben mantenerse clasificados como fondos",
+        )
     transaction.portfolio_id = data.portfolio_id
     transaction.ticker = data.ticker
     transaction.side = data.side
@@ -514,12 +647,14 @@ def remove_transaction(
     )
     if transaction is None:
         raise HTTPException(status_code=404, detail="No se encontró ese movimiento")
-    affected_position = (transaction.portfolio_id, transaction.ticker)
+    affected_positions = {(transaction.portfolio_id, transaction.ticker)}
+    if transaction.side == "MOVE" and transaction.target_ticker:
+        affected_positions.add((transaction.portfolio_id, transaction.target_ticker))
     candidate = [
         item for item in user_transactions(db, user.id)
         if item.id != transaction_id
     ]
-    validate_transaction_sequence(candidate, {affected_position})
+    validate_transaction_sequence(candidate, affected_positions)
     db.delete(transaction)
     db.commit()
     return {"ok": True}

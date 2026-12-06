@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models import Transaction
+from app.services.accounting import PositionEvent, expand_position_events
 from app.services.market_data import resolve_market_history
 
 def portfolio_history_data(
@@ -17,7 +18,8 @@ def portfolio_history_data(
     days: int,
     db: Session,
 ):
-    tickers = sorted({item.ticker for item in transactions})
+    position_events = expand_position_events(transactions)
+    tickers = sorted({item.ticker for item in position_events})
     if not tickers:
         return {"points": []}
 
@@ -49,7 +51,7 @@ def portfolio_history_data(
         for ticker in tickers:
             quantity = sum(
                 float(item.quantity) * (1 if item.side == "BUY" else -1)
-                for item in transactions if item.ticker == ticker and item.traded_at <= day
+                for item in position_events if item.ticker == ticker and item.traded_at <= day
             )
             history = histories[ticker]
             prior_dates = [quote_day for quote_day in history if quote_day <= day]
@@ -73,6 +75,7 @@ def history_series_data(
     portfolio_names: dict[int, str] | None = None,
     asset_types: dict[str, str] | None = None,
 ):
+    transactions = expand_position_events(transactions)
     tickers = sorted({item.ticker for item in transactions})
     if not tickers:
         return {
@@ -109,7 +112,7 @@ def history_series_data(
             "unavailable_tickers": unavailable_tickers,
         }
 
-    groups: dict[str, tuple[str, list[Transaction]]] = {}
+    groups: dict[str, tuple[str, list[PositionEvent]]] = {}
     for transaction in transactions:
         if group_by == "ticker":
             group_key = f"ticker:{transaction.ticker}"
@@ -142,12 +145,12 @@ def history_series_data(
         groups.values(),
         key=lambda item: (item[0].casefold(), item[0]),
     ):
-        transactions_by_ticker: dict[str, list[Transaction]] = defaultdict(list)
+        transactions_by_ticker: dict[str, list[PositionEvent]] = defaultdict(list)
         for transaction in group_transactions:
             transactions_by_ticker[transaction.ticker].append(transaction)
 
         quantity_by_ticker = {ticker: Decimal(0) for ticker in transactions_by_ticker}
-        average_cost_by_ticker = {ticker: Decimal(0) for ticker in transactions_by_ticker}
+        original_cost_by_ticker = {ticker: Decimal(0) for ticker in transactions_by_ticker}
         trade_indexes = {ticker: 0 for ticker in transactions_by_ticker}
         price_dates = {ticker: sorted(histories[ticker]) for ticker in transactions_by_ticker}
         points = []
@@ -157,24 +160,22 @@ def history_series_data(
             invested_value = 0.0
             for ticker, ticker_transactions in transactions_by_ticker.items():
                 index = trade_indexes[ticker]
-                while (
-                    index < len(ticker_transactions)
-                    and ticker_transactions[index].traded_at <= day
-                ):
+                while index < len(ticker_transactions) and ticker_transactions[index].traded_at <= day:
                     transaction = ticker_transactions[index]
                     quantity = quantity_by_ticker[ticker]
                     if transaction.side == "BUY":
                         new_quantity = quantity + transaction.quantity
-                        average_cost_by_ticker[ticker] = (
-                            quantity * average_cost_by_ticker[ticker]
-                            + transaction.quantity * transaction.price
+                        original_cost_by_ticker[ticker] = (
+                            quantity * original_cost_by_ticker[ticker]
+                            + transaction.quantity * transaction.original_price
                         ) / new_quantity
                         quantity_by_ticker[ticker] = new_quantity
                     else:
                         quantity -= transaction.quantity
                         quantity_by_ticker[ticker] = quantity
-                        if quantity == 0:
-                            average_cost_by_ticker[ticker] = Decimal(0)
+                        if quantity <= 0:
+                            quantity_by_ticker[ticker] = Decimal(0)
+                            original_cost_by_ticker[ticker] = Decimal(0)
                     index += 1
                 trade_indexes[ticker] = index
 
@@ -182,7 +183,7 @@ def history_series_data(
                 price_index = bisect_right(available_price_dates, day) - 1
                 quantity = quantity_by_ticker[ticker]
                 if quantity > 0:
-                    invested_value += float(quantity * average_cost_by_ticker[ticker])
+                    invested_value += float(quantity * original_cost_by_ticker[ticker])
                 if quantity > 0 and price_index >= 0:
                     value += float(quantity) * histories[ticker][available_price_dates[price_index]]
             points.append({"date": day.isoformat(), "value": value})

@@ -17,18 +17,32 @@ def portfolio_payload(
         quote = quotes.get(ticker)
         quantity = float(position["quantity"])
         average_cost = float(position["average_cost"])
+        original_average_cost = float(
+            position.get("original_average_cost", position["average_cost"])
+        )
         market_value = quantity * quote if quote is not None else None
-        invested += quantity * average_cost
+        invested += quantity * original_average_cost
         if market_value is not None:
             total += market_value
-            priced_invested += quantity * average_cost
+            priced_invested += quantity * original_average_cost
         items.append({
             "ticker": ticker,
             "asset_type": asset_types.get(ticker, "accion"),
             "quantity": quantity,
             "average_cost": average_cost,
+            "original_average_cost": original_average_cost,
+            "has_transfer_origin": position.get("transferred_quantity", 0) > 0,
             "price": quote,
             "market_value": market_value,
+            "cumulative_gain": (
+                market_value - quantity * original_average_cost
+                if market_value is not None else None
+            ),
+            "cumulative_gain_percent": (
+                (market_value / (quantity * original_average_cost) - 1) * 100
+                if market_value is not None and quantity * original_average_cost > 0
+                else None
+            ),
             "change_percent": (
                 (quote / average_cost - 1) * 100
                 if quote is not None and average_cost > 0 else None
